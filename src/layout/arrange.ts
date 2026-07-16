@@ -7,12 +7,18 @@ export interface ArrangeItem {
   h: number // cm
 }
 
+export type ArrangeStyle = 'organic' | 'rows' | 'eyeline'
+
 export interface ArrangeOptions {
   seed: number
   /** Minimum clearance between frames, cm. Also used as the wall-edge margin. */
   minGap?: number
-  /** Already-placed frames that repel the others but do not move. */
+  /**
+   * Already-placed frames that repel the others but do not move.
+   * Only honored by the organic style (structured styles re-lay-out everything).
+   */
   fixed?: CenterRect[]
+  style?: ArrangeStyle
 }
 
 export interface ArrangeResult {
@@ -32,6 +38,134 @@ export function mulberry32(seed: number): () => number {
   }
 }
 
+function shuffled<T>(arr: T[], rand: () => number): T[] {
+  const a = [...arr]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
+function edgeMargin(minGap: number, wallW: number, wallH: number): number {
+  return Math.min(minGap, wallW / 20, wallH / 20)
+}
+
+/**
+ * Lay out frames inside the wall area. Three styles:
+ *  - `organic`: seeded force layout — spread, then compact into an evenly-gapped,
+ *    centered cluster with nearly-aligned frames snapped to shared center lines.
+ *  - `rows`: gallery rows — frames packed into rows, centers aligned per row,
+ *    each row and the whole block centered.
+ *  - `eyeline`: one horizontal line — all frame centers on the area's vertical
+ *    middle, spaced evenly across the width.
+ * Pure and deterministic per (items, wall, options). The seed picks the variant:
+ * organic randomizes positions, rows/eyeline randomize the frame order.
+ */
+export function arrange(
+  items: ArrangeItem[],
+  wallW: number,
+  wallH: number,
+  opts: ArrangeOptions,
+): ArrangeResult {
+  if (items.length === 0) return { placements: {}, fits: true }
+  switch (opts.style ?? 'organic') {
+    case 'rows':
+      return arrangeRows(items, wallW, wallH, opts)
+    case 'eyeline':
+      return arrangeEyeline(items, wallW, wallH, opts)
+    default:
+      return arrangeOrganic(items, wallW, wallH, opts)
+  }
+}
+
+/* ---------------------------------- rows ---------------------------------- */
+
+function arrangeRows(
+  items: ArrangeItem[],
+  wallW: number,
+  wallH: number,
+  opts: ArrangeOptions,
+): ArrangeResult {
+  const minGap = opts.minGap ?? 5
+  const margin = edgeMargin(minGap, wallW, wallH)
+  const usableW = wallW - 2 * margin
+  const order = shuffled(items, mulberry32(opts.seed))
+
+  const rows: ArrangeItem[][] = []
+  let current: ArrangeItem[] = []
+  let width = 0
+  for (const it of order) {
+    const needed = it.w + (current.length ? minGap : 0)
+    if (current.length && width + needed > usableW) {
+      rows.push(current)
+      current = []
+      width = it.w
+    } else {
+      width += needed
+    }
+    current.push(it)
+  }
+  if (current.length) rows.push(current)
+
+  const rowHeights = rows.map((r) => Math.max(...r.map((i) => i.h)))
+  const totalH = rowHeights.reduce((a, b) => a + b, 0) + minGap * (rows.length - 1)
+  const fits = totalH <= wallH - 2 * margin && order.every((i) => i.w <= usableW)
+
+  const placements: Record<string, Placement> = {}
+  let y = (wallH - totalH) / 2
+  rows.forEach((row, ri) => {
+    const rowW = row.reduce((a, i) => a + i.w, 0) + minGap * (row.length - 1)
+    let x = (wallW - rowW) / 2
+    const cy = y + rowHeights[ri] / 2
+    for (const it of row) {
+      placements[it.id] = {
+        x: clamp(x + it.w / 2, it.w / 2, wallW - it.w / 2),
+        y: clamp(cy, it.h / 2, wallH - it.h / 2),
+      }
+      x += it.w + minGap
+    }
+    y += rowHeights[ri] + minGap
+  })
+  return { placements, fits }
+}
+
+/* -------------------------------- eyeline --------------------------------- */
+
+function arrangeEyeline(
+  items: ArrangeItem[],
+  wallW: number,
+  wallH: number,
+  opts: ArrangeOptions,
+): ArrangeResult {
+  const minGap = opts.minGap ?? 5
+  const margin = edgeMargin(minGap, wallW, wallH)
+  const usableW = wallW - 2 * margin
+  const order = shuffled(items, mulberry32(opts.seed))
+
+  const sumW = order.reduce((a, i) => a + i.w, 0)
+  const n = order.length
+  // Justify across the width, but never tighter than minGap nor absurdly sparse.
+  const justified = n > 1 ? (usableW - sumW) / (n - 1) : 0
+  const gap = clamp(justified, minGap, Math.max(minGap, wallW * 0.15))
+  const rowW = sumW + gap * (n - 1)
+  const fits = rowW <= usableW + 1e-6 && order.every((i) => i.h <= wallH - 2 * margin)
+
+  const placements: Record<string, Placement> = {}
+  let x = (wallW - rowW) / 2
+  const cy = wallH / 2
+  for (const it of order) {
+    placements[it.id] = {
+      x: clamp(x + it.w / 2, it.w / 2, wallW - it.w / 2),
+      y: clamp(cy, it.h / 2, wallH - it.h / 2),
+    }
+    x += it.w + gap
+  }
+  return { placements, fits }
+}
+
+/* -------------------------------- organic --------------------------------- */
+
 interface Body extends CenterRect {
   fixed: boolean
 }
@@ -44,17 +178,14 @@ interface Attempt {
 }
 
 /**
- * Force-directed layout. A single attempt runs seeded random placement followed by
- * iterative relaxation:
- *  - hard pairwise separation (rects inflated by minGap) along the axis of least penetration,
- *  - a soft long-range repulsion so frames spread out instead of clumping,
- *  - weak per-frame centering plus group-centroid centering so the composition stays balanced,
- *  - containment by clamping centers so frames stay inside the wall (minus margin).
- * Rarely, a bad initialization deadlocks (frames trapped between neighbors and a wall), so
- * `arrange` retries with seeds derived deterministically from the input seed and returns the
- * first attempt that fits. Pure and synchronous; instant for realistic frame counts.
+ * Force-directed layout in phases: seeded random start → spread (repulsion) →
+ * compaction (pull toward the group centroid while separation holds, closing
+ * accidental holes) → center-line alignment snapping → hard overlap resolution.
+ * Rarely, a bad initialization deadlocks (frames trapped between neighbors and a
+ * wall), so it retries with seeds derived deterministically from the input seed
+ * and returns the first attempt that fits.
  */
-export function arrange(
+function arrangeOrganic(
   items: ArrangeItem[],
   wallW: number,
   wallH: number,
@@ -80,7 +211,7 @@ function attemptArrange(
 ): Attempt {
   const minGap = opts.minGap ?? 5
   const rand = mulberry32(opts.seed)
-  const margin = Math.min(minGap, wallW / 20, wallH / 20)
+  const margin = edgeMargin(minGap, wallW, wallH)
 
   const clampBody = (b: Body) => {
     b.x = clamp(b.x, margin + b.w / 2, wallW - margin - b.w / 2)
@@ -99,6 +230,7 @@ function attemptArrange(
     return b
   })
   const bodies: Body[] = [...movable, ...(opts.fixed ?? []).map((f) => ({ ...f, fixed: true }))]
+  const hasFixed = bodies.length > movable.length
 
   const diag = Math.hypot(wallW, wallH)
   const sigma = diag * 0.18 // long-range repulsion falloff
@@ -127,10 +259,9 @@ function attemptArrange(
     }
   }
 
-  const ITERS = 400
-  for (let t = 0; t < ITERS; t++) {
-    const cooling = 1 - t / ITERS
-
+  /** One sweep of pairwise separation; returns whether anything overlapped. */
+  const separationSweep = (k: number): boolean => {
+    let moved = false
     for (let i = 0; i < bodies.length; i++) {
       for (let j = i + 1; j < bodies.length; j++) {
         const a = bodies[i]
@@ -138,7 +269,42 @@ function attemptArrange(
         if (a.fixed && b.fixed) continue
         let dx = b.x - a.x
         let dy = b.y - a.y
-        // penetration along each axis when rects (inflated by minGap) overlap
+        const px = (a.w + b.w) / 2 + minGap - Math.abs(dx)
+        const py = (a.h + b.h) / 2 + minGap - Math.abs(dy)
+        if (px > 1e-9 && py > 1e-9) {
+          moved = true
+          if (dx === 0 && dy === 0) {
+            dx = rand() - 0.5
+            dy = rand() - 0.5
+          }
+          separate(a, b, px + 1e-6, py + 1e-6, dx, dy, k)
+        }
+      }
+    }
+    return moved
+  }
+
+  const groupCentroid = () => {
+    let mx = 0
+    let my = 0
+    for (const b of movable) {
+      mx += b.x
+      my += b.y
+    }
+    return { mx: mx / movable.length, my: my / movable.length }
+  }
+
+  // Phase A: spread — repulsion pushes frames apart into the available space.
+  const SPREAD_ITERS = 250
+  for (let t = 0; t < SPREAD_ITERS; t++) {
+    const cooling = 1 - t / SPREAD_ITERS
+    for (let i = 0; i < bodies.length; i++) {
+      for (let j = i + 1; j < bodies.length; j++) {
+        const a = bodies[i]
+        const b = bodies[j]
+        if (a.fixed && b.fixed) continue
+        let dx = b.x - a.x
+        let dy = b.y - a.y
         const px = (a.w + b.w) / 2 + minGap - Math.abs(dx)
         const py = (a.h + b.h) / 2 + minGap - Math.abs(dy)
 
@@ -168,32 +334,61 @@ function attemptArrange(
         }
       }
     }
-
-    // Weak individual centering keeps lone frames from hugging corners.
-    for (const b of movable) {
-      b.x += (cx - b.x) * 0.008 * cooling
-      b.y += (cy - b.y) * 0.008 * cooling
-    }
-    // Recenter the group as a whole so the composition stays balanced.
-    if (movable.length > 0) {
-      let mx = 0
-      let my = 0
-      for (const b of movable) {
-        mx += b.x
-        my += b.y
-      }
-      mx /= movable.length
-      my /= movable.length
-      for (const b of movable) {
-        b.x += (cx - mx) * 0.05 * cooling
-        b.y += (cy - my) * 0.05 * cooling
-      }
-    }
     for (const b of movable) clampBody(b)
   }
 
-  // Final pass: pure overlap resolution (no soft forces) to guarantee separation.
+  // Phase B: compaction — pull everything toward the group centroid while
+  // separation holds, closing the accidental holes spreading leaves behind.
+  for (let t = 0; t < 200; t++) {
+    const { mx, my } = groupCentroid()
+    for (const b of movable) {
+      b.x += (mx - b.x) * 0.03
+      b.y += (my - b.y) * 0.03
+    }
+    separationSweep(0.55)
+    for (const b of movable) clampBody(b)
+  }
+
+  // Phase C: recenter the whole composition (only when nothing is pinned by the user).
+  if (!hasFixed && movable.length > 0) {
+    const { mx, my } = groupCentroid()
+    for (const b of movable) {
+      b.x += cx - mx
+      b.y += cy - my
+    }
+  }
+  for (const b of movable) clampBody(b)
+
+  // Phase D: hard overlap resolution to guarantee separation.
   for (let t = 0; t < 120; t++) {
+    const moved = separationSweep(0.55)
+    for (const b of movable) clampBody(b)
+    if (!moved) break
+  }
+
+  // Phase E: snap nearly-aligned frames onto shared horizontal center lines —
+  // small accidental offsets read as sloppy, shared lines read as intentional.
+  // Any overlap this creates is resolved along x ONLY, so the lines survive.
+  const tol = clamp(minGap * 1.2, 4, 10)
+  const byY = [...movable].sort((a, b) => a.y - b.y)
+  let cluster: Body[] = []
+  const flushCluster = () => {
+    if (cluster.length > 1) {
+      const mean = cluster.reduce((s, b) => s + b.y, 0) / cluster.length
+      for (const b of cluster) b.y = clamp(mean, margin + b.h / 2, wallH - margin - b.h / 2)
+    }
+    cluster = []
+  }
+  for (const b of byY) {
+    if (cluster.length === 0 || b.y - cluster[cluster.length - 1].y <= tol) cluster.push(b)
+    else {
+      flushCluster()
+      cluster.push(b)
+    }
+  }
+  flushCluster()
+
+  for (let t = 0; t < 60; t++) {
     let moved = false
     for (let i = 0; i < bodies.length; i++) {
       for (let j = i + 1; j < bodies.length; j++) {
@@ -201,15 +396,27 @@ function attemptArrange(
         const b = bodies[j]
         if (a.fixed && b.fixed) continue
         const dx = b.x - a.x
-        const dy = b.y - a.y
         const px = (a.w + b.w) / 2 + minGap - Math.abs(dx)
-        const py = (a.h + b.h) / 2 + minGap - Math.abs(dy)
+        const py = (a.h + b.h) / 2 + minGap - Math.abs(b.y - a.y)
         if (px > 1e-9 && py > 1e-9) {
           moved = true
-          separate(a, b, px + 1e-6, py + 1e-6, dx, dy, 0.55)
+          const share = a.fixed || b.fixed ? 1 : 0.5
+          const push = (px + 1e-6) * 0.55 * share * Math.sign(dx || 1)
+          if (!a.fixed) a.x -= push
+          if (!b.fixed) b.x += push
         }
       }
     }
+    for (const b of movable) {
+      b.x = clamp(b.x, margin + b.w / 2, wallW - margin - b.w / 2)
+    }
+    if (!moved) break
+  }
+
+  // If x-only resolution couldn't clear everything (e.g. a frame trapped against
+  // a fixed one), fall back to unrestricted separation — correctness beats alignment.
+  for (let t = 0; t < 60; t++) {
+    const moved = separationSweep(0.55)
     for (const b of movable) clampBody(b)
     if (!moved) break
   }

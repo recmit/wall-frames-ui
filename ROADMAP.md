@@ -17,6 +17,17 @@ photos.
   their own API key, stored locally (never in the persisted project snapshot).
 - Detector should return `crop` and `opening` fractions; fall back to the heuristic when
   the API is unavailable or the user has no key.
+- Freeform (non-preset) opening masks for unusual mats belong here too: an AI detector
+  can return a mask/path where the preset shapes (`rect`/`rounded`/`oval`/`arch`, already
+  shipped) don't fit.
+
+## Non-rectangular frame silhouettes (alpha mask)
+
+Ornate/round frames don't fill their bounding box. Visual half: run the white-background
+heuristic at full resolution to build an alpha mask so composites get transparent
+backgrounds (also improves rectangular frames photographed with soft shadows). Physics
+half: intentionally NOT planned — bounding boxes are how frames read on a real wall, and
+collision/measurements stay bounding-box based.
 
 ## Perspective (corner-pin) correction
 
@@ -38,5 +49,6 @@ guide lines. Keep the snap logic pure (like `layout/arrange.ts`) so it's testabl
 ## Smaller ideas
 
 - Multiple saved projects / named walls.
-- Row/grid arrangement presets alongside the force layout.
+- More arrangement styles (grid for equal-sized frames, column/masonry) alongside
+  organic/rows/eyeline in `layout/arrange.ts`.
 - Frame quantity field (duplicate currently covers this).

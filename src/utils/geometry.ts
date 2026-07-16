@@ -40,6 +40,42 @@ export function centerRectsOverlap(a: CenterRect, b: CenterRect, gap = 0): boole
   return Math.abs(b.x - a.x) < (a.w + b.w) / 2 + gap && Math.abs(b.y - a.y) < (a.h + b.h) / 2 + gap
 }
 
+/** Aspect ratio (w/h) of a fraction rect measured in image PIXELS. */
+export function rectPixelAspect(rect: Rect, img: Size): number {
+  const h = rect.h * img.h
+  return h > 0 ? (rect.w * img.w) / h : 0
+}
+
+/**
+ * Reshape a fraction rect so its PIXEL aspect matches `targetPxAspect`, keeping
+ * its center and (as far as bounds allow) its pixel area. Grows one axis and
+ * shrinks the other, so repeated reshaping never collapses the rect; if the
+ * result would poke outside the image it is scaled down uniformly, then clamped.
+ */
+export function reshapeRectToAspect(rect: Rect, targetPxAspect: number, img: Size): Rect {
+  if (!Number.isFinite(targetPxAspect) || targetPxAspect <= 0 || img.w <= 0 || img.h <= 0) {
+    return rect
+  }
+  const wPx = rect.w * img.w
+  const hPx = rect.h * img.h
+  if (wPx <= 0 || hPx <= 0) return rect
+
+  const areaPx = wPx * hPx
+  let newWPx = Math.sqrt(areaPx * targetPxAspect)
+  let newHPx = newWPx / targetPxAspect
+  // Scale down uniformly if the reshaped rect can't fit in the image at all.
+  const scale = Math.min(1, img.w / newWPx, img.h / newHPx)
+  newWPx *= scale
+  newHPx *= scale
+
+  const w = newWPx / img.w
+  const h = newHPx / img.h
+  return clampFractionRect(
+    { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h },
+    0.005,
+  )
+}
+
 /** Real-world size in cm of the wall's selected rect (height derived from pixel aspect). */
 export function wallRealSizeCm(wall: WallState): Size {
   const pxW = wall.rect.w * wall.imageSize.w

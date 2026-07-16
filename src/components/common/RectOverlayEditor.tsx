@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { Rect } from '../../types'
+import type { Rect, OpeningShape } from '../../types'
 import { clamp, clampFractionRect } from '../../utils/geometry'
 
 export interface OverlayRect {
@@ -7,6 +7,13 @@ export interface OverlayRect {
   rect: Rect // fractions of the image
   color: string
   label: string
+  /**
+   * Lock the rect's PIXEL aspect ratio (w/h) while resizing/drawing.
+   * Dragging one axis grows/shrinks the other to keep the ratio.
+   */
+  aspectPx?: number
+  /** Render the overlay hinting at this opening shape (border-radius only). */
+  shape?: OpeningShape
 }
 
 interface Props {
@@ -29,6 +36,13 @@ type Drag =
 
 const MIN_SIZE = 0.02
 
+const SHAPE_RADIUS: Record<OpeningShape, string | undefined> = {
+  rect: undefined,
+  rounded: '8%',
+  oval: '50%',
+  arch: '50% 50% 0 0',
+}
+
 /**
  * An image with draggable/resizable rectangle overlays, all in fraction (0..1)
  * coordinates. Only the active rect is editable; drag on empty image area
@@ -37,6 +51,7 @@ const MIN_SIZE = 0.02
 export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, onCommit }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
 
   const toFraction = (e: { clientX: number; clientY: number }) => {
     const b = containerRef.current!.getBoundingClientRect()
@@ -47,12 +62,53 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
   }
 
   const active = rects.find((r) => r.id === activeId)
+  // Aspect in FRACTION space: wFrac/hFrac for the locked pixel ratio.
+  const aspectFrac =
+    active?.aspectPx && natural && natural.w > 0 ? (active.aspectPx * natural.h) / natural.w : null
 
   const startDrag = (e: React.PointerEvent, d: Drag) => {
     e.preventDefault()
     e.stopPropagation()
     containerRef.current?.setPointerCapture(e.pointerId)
     setDrag(d)
+  }
+
+  /** Resize with a locked aspect: the dragged axis leads, the other follows. */
+  const resizeWithAspect = (o: Rect, dir: ResizeDir, dx: number, dy: number, a: number): Rect => {
+    const isCorner = dir.length === 2
+    if (isCorner || dir === 'e' || dir === 'w') {
+      // Width leads. Anchor: opposite horizontal edge (corners/e/w all anchor there).
+      const anchorX = dir.includes('w') ? o.x + o.w : o.x
+      let w = dir.includes('w') ? o.w - dx : o.w + dx
+      w = clamp(w, MIN_SIZE, dir.includes('w') ? anchorX : 1 - anchorX)
+      let h = w / a
+      // Vertical anchor: opposite edge for corners, center for e/w.
+      const anchorY = isCorner ? (dir.includes('n') ? o.y + o.h : o.y) : o.y + o.h / 2
+      const maxH = isCorner
+        ? dir.includes('n')
+          ? anchorY
+          : 1 - anchorY
+        : 2 * Math.min(anchorY, 1 - anchorY)
+      if (h > maxH) {
+        h = Math.max(MIN_SIZE, maxH)
+        w = h * a
+      }
+      const x = dir.includes('w') ? anchorX - w : anchorX
+      const y = isCorner ? (dir.includes('n') ? anchorY - h : anchorY) : anchorY - h / 2
+      return { x, y, w, h }
+    }
+    // n/s: height leads, horizontal center anchored.
+    const anchorY = dir === 'n' ? o.y + o.h : o.y
+    let h = dir === 'n' ? o.h - dy : o.h + dy
+    h = clamp(h, MIN_SIZE, dir === 'n' ? anchorY : 1 - anchorY)
+    let w = h * a
+    const cx = o.x + o.w / 2
+    const maxW = 2 * Math.min(cx, 1 - cx)
+    if (w > maxW) {
+      w = Math.max(MIN_SIZE, maxW)
+      h = w / a
+    }
+    return { x: cx - w / 2, y: dir === 'n' ? anchorY - h : anchorY, w, h }
   }
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -69,13 +125,17 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
         h: drag.orig.h,
       })
     } else if (drag.kind === 'resize') {
+      const dx = p.x - drag.start.x
+      const dy = p.y - drag.start.y
+      if (aspectFrac) {
+        onChange(activeId, resizeWithAspect(drag.orig, drag.dir, dx, dy, aspectFrac))
+        return
+      }
       const o = drag.orig
       let left = o.x
       let top = o.y
       let right = o.x + o.w
       let bottom = o.y + o.h
-      const dx = p.x - drag.start.x
-      const dy = p.y - drag.start.y
       if (drag.dir.includes('w')) left = clamp(o.x + dx, 0, right - MIN_SIZE)
       if (drag.dir.includes('e')) right = clamp(o.x + o.w + dx, left + MIN_SIZE, 1)
       if (drag.dir.includes('n')) top = clamp(o.y + dy, 0, bottom - MIN_SIZE)
@@ -83,6 +143,30 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
       onChange(activeId, { x: left, y: top, w: right - left, h: bottom - top })
     } else {
       // draw
+      if (aspectFrac) {
+        // Width leads; grow toward the drag direction from the start point.
+        let w = clamp(Math.abs(p.x - drag.start.x), MIN_SIZE, 1)
+        let h = w / aspectFrac
+        const sx = Math.sign(p.x - drag.start.x) || 1
+        const sy = Math.sign(p.y - drag.start.y) || 1
+        const maxH = sy > 0 ? 1 - drag.start.y : drag.start.y
+        if (h > maxH) {
+          h = Math.max(MIN_SIZE, maxH)
+          w = h * aspectFrac
+        }
+        const maxW = sx > 0 ? 1 - drag.start.x : drag.start.x
+        if (w > maxW) {
+          w = Math.max(MIN_SIZE, maxW)
+          h = w / aspectFrac
+        }
+        onChange(activeId, {
+          x: sx > 0 ? drag.start.x : drag.start.x - w,
+          y: sy > 0 ? drag.start.y : drag.start.y - h,
+          w,
+          h,
+        })
+        return
+      }
       const x = Math.min(drag.start.x, p.x)
       const y = Math.min(drag.start.y, p.y)
       onChange(
@@ -117,7 +201,14 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
-      <img src={src} alt="" draggable={false} />
+      <img
+        src={src}
+        alt=""
+        draggable={false}
+        onLoad={(e) =>
+          setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
+        }
+      />
       {rects.map((r) => {
         const isActive = r.id === activeId
         return (
@@ -129,6 +220,7 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
               top: `${r.rect.y * 100}%`,
               width: `${r.rect.w * 100}%`,
               height: `${r.rect.h * 100}%`,
+              borderRadius: r.shape ? SHAPE_RADIUS[r.shape] : undefined,
               // Custom property drives border/handle/label colors in CSS.
               ['--rect-color' as string]: r.color,
             }}

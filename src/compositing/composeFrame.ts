@@ -1,18 +1,53 @@
-import type { Rect } from '../types'
+import type { OpeningShape, Rect } from '../types'
 
 const MAX_COMPOSITE_DIM = 1200
+
+/** Trace the opening outline (used as a clip path for the photo). */
+function traceOpening(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  shape: OpeningShape,
+) {
+  ctx.beginPath()
+  switch (shape) {
+    case 'oval':
+      ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2)
+      break
+    case 'rounded': {
+      const r = Math.min(w, h) * 0.12
+      ctx.roundRect(x, y, w, h, r)
+      break
+    }
+    case 'arch': {
+      // Straight sides with a half-ellipse cap on top (semicircular when w/2 fits).
+      const capH = Math.min(w / 2, h / 2)
+      ctx.moveTo(x, y + h)
+      ctx.lineTo(x, y + capH)
+      ctx.ellipse(x + w / 2, y + capH, w / 2, capH, 0, Math.PI, Math.PI * 2)
+      ctx.lineTo(x + w, y + h)
+      ctx.closePath()
+      break
+    }
+    default:
+      ctx.rect(x, y, w, h)
+  }
+}
 
 /**
  * Renders the final frame image: the `crop` region of the product photo, with the
  * user's photo drawn on top of the `opening` region using object-fit: cover cropping
- * (covering whatever placeholder/mat the product image contains).
- * `crop` and `opening` are fractions of the ORIGINAL frame image.
+ * (covering whatever placeholder/mat the product image contains), clipped to the
+ * opening's shape. `crop` and `opening` are fractions of the ORIGINAL frame image.
  */
 export async function composeFrame(
   frameBlob: Blob,
   photoBlob: Blob | null,
   crop: Rect,
   opening: Rect,
+  shape: OpeningShape = 'rect',
 ): Promise<Blob> {
   const frame = await createImageBitmap(frameBlob)
   try {
@@ -50,8 +85,7 @@ export async function composeFrame(
           const cx = (photo.width - cw) / 2
           const cy = (photo.height - ch) / 2
           ctx.save()
-          ctx.beginPath()
-          ctx.rect(ox, oy, ow, oh)
+          traceOpening(ctx, ox, oy, ow, oh, shape)
           ctx.clip()
           ctx.drawImage(photo, cx, cy, cw, ch, ox, oy, ow, oh)
           ctx.restore()

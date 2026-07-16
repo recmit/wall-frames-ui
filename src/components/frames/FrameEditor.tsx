@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { getBlob } from '../../state/persist'
 import { detectFromBlob } from '../../extraction/detect'
-import type { FrameSpec } from '../../types'
-import { cmToUnit, unitToCm } from '../../utils/units'
+import type { FrameSpec, OpeningShape, Size } from '../../types'
+import { insetRect, rectPixelAspect, reshapeRectToAspect } from '../../utils/geometry'
+import { cmToUnit, formatSize, unitToCm } from '../../utils/units'
 import { ImageDrop } from '../common/ImageDrop'
 import { RectOverlayEditor } from '../common/RectOverlayEditor'
 
@@ -12,15 +13,29 @@ interface Props {
   onClose: () => void
 }
 
+const SHAPES: Array<{ id: OpeningShape; label: string }> = [
+  { id: 'rect', label: 'Rectangle' },
+  { id: 'rounded', label: 'Rounded' },
+  { id: 'oval', label: 'Oval' },
+  { id: 'arch', label: 'Arch' },
+]
+
+/** Warn when the detected frame outline disagrees with the typed dimensions. */
+const MISMATCH_THRESHOLD = 0.1
+
 export function FrameEditor({ frame, onClose }: Props) {
   const unit = useAppStore((s) => s.unit)
   const blobUrls = useAppStore((s) => s.blobUrls)
   const updateFrame = useAppStore((s) => s.updateFrame)
   const setFrameImage = useAppStore((s) => s.setFrameImage)
   const setFramePhoto = useAppStore((s) => s.setFramePhoto)
+  const setFrameDimensions = useAppStore((s) => s.setFrameDimensions)
+  const snapFrameCrop = useAppStore((s) => s.snapFrameCrop)
+  const setOpeningShape = useAppStore((s) => s.setOpeningShape)
   const recompositeFrame = useAppStore((s) => s.recompositeFrame)
   const [activeRect, setActiveRect] = useState<'crop' | 'opening'>('crop')
   const [busy, setBusy] = useState(false)
+  const recompositeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const frameUrl = frame.frameBlobId ? blobUrls[frame.frameBlobId] : null
   const photoUrl = frame.photoBlobId ? blobUrls[frame.photoBlobId] : null
@@ -31,17 +46,39 @@ export function FrameEditor({ frame, onClose }: Props) {
     void work().finally(() => setBusy(false))
   }
 
+  // Dimensions settle → crop snaps to the new aspect → composite re-renders.
+  const scheduleSnapAndRecomposite = () => {
+    clearTimeout(recompositeTimer.current)
+    recompositeTimer.current = setTimeout(() => {
+      snapFrameCrop(frame.id)
+      withBusy(() => recompositeFrame(frame.id))
+    }, 400)
+  }
+  useEffect(() => () => clearTimeout(recompositeTimer.current), [])
+
   const redetect = () =>
     withBusy(async () => {
-      if (!frame.frameBlobId) return
+      if (!frame.frameBlobId || !frame.frameImageSize) return
       const blob = await getBlob(frame.frameBlobId)
       if (!blob) return
       const d = await detectFromBlob(blob)
-      updateFrame(frame.id, { crop: d.crop, opening: d.opening })
+      const crop = reshapeRectToAspect(
+        d.crop,
+        frame.outerCm.w / frame.outerCm.h,
+        frame.frameImageSize,
+      )
+      updateFrame(frame.id, {
+        crop,
+        opening: insetRect(crop, 0.125),
+        detectedAspectPx: d.detected ? rectPixelAspect(d.crop, frame.frameImageSize) : null,
+      })
       await recompositeFrame(frame.id)
     })
 
-  const dimensionInput = (axis: 'w' | 'h') => (
+  const targetAspect = frame.outerCm.w / frame.outerCm.h
+  const mismatch = frame.detectedAspectPx ? Math.abs(targetAspect / frame.detectedAspectPx - 1) : 0
+
+  const dimensionInput = (axis: keyof Size) => (
     <input
       type="number"
       min={1}
@@ -50,7 +87,8 @@ export function FrameEditor({ frame, onClose }: Props) {
       onChange={(e) => {
         const v = parseFloat(e.target.value)
         if (Number.isFinite(v) && v > 0) {
-          updateFrame(frame.id, { outerCm: { ...frame.outerCm, [axis]: unitToCm(v, unit) } })
+          setFrameDimensions(frame.id, { ...frame.outerCm, [axis]: unitToCm(v, unit) })
+          scheduleSnapAndRecomposite()
         }
       }}
     />
@@ -69,6 +107,16 @@ export function FrameEditor({ frame, onClose }: Props) {
             Done
           </button>
         </div>
+
+        {mismatch > MISMATCH_THRESHOLD && (
+          <div className="banner-warn">
+            The frame detected in this photo is about {Math.round(mismatch * 100)}% off the{' '}
+            {formatSize(frame.outerCm.w, frame.outerCm.h, unit)} shape you entered. If those
+            dimensions are right, make sure this is the straight-on product photo; otherwise,
+            correct the width/height. (The photo won't be distorted either way — the outline below
+            follows your dimensions.)
+          </div>
+        )}
 
         <div className="frame-editor-body">
           <div className="frame-editor-left">
@@ -100,12 +148,19 @@ export function FrameEditor({ frame, onClose }: Props) {
                 <RectOverlayEditor
                   src={frameUrl}
                   rects={[
-                    { id: 'crop', rect: frame.crop, color: 'var(--accent)', label: 'Frame edge' },
+                    {
+                      id: 'crop',
+                      rect: frame.crop,
+                      color: 'var(--accent)',
+                      label: 'Frame edge',
+                      aspectPx: targetAspect,
+                    },
                     {
                       id: 'opening',
                       rect: frame.opening,
                       color: 'var(--accent-2)',
                       label: 'Opening',
+                      shape: frame.openingShape,
                     },
                   ]}
                   activeId={activeRect}
@@ -116,8 +171,8 @@ export function FrameEditor({ frame, onClose }: Props) {
                   onCommit={() => withBusy(() => recompositeFrame(frame.id))}
                 />
                 <p className="muted small">
-                  Blue = the frame's outer edge (your dimensions apply to this). Amber = where your
-                  photo goes.
+                  Blue = the frame's outer edge; it stays in the shape of your dimensions. Amber =
+                  where your photo goes.
                 </p>
                 <ImageDrop
                   compact
@@ -139,6 +194,23 @@ export function FrameEditor({ frame, onClose }: Props) {
                 {dimensionInput('h')}
               </label>
             </div>
+
+            {frameUrl && (
+              <div className="field">
+                <span>Opening shape</span>
+                <div className="rect-toggle">
+                  {SHAPES.map((s) => (
+                    <button
+                      key={s.id}
+                      className={`chip ${frame.openingShape === s.id ? 'chip-active' : ''}`}
+                      onClick={() => withBusy(() => setOpeningShape(frame.id, s.id))}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="field">
               <span>Photo inside the frame</span>

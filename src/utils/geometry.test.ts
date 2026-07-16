@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { centerRectsOverlap, clamp, clampFractionRect, insetRect, wallRealSizeCm } from './geometry'
+import {
+  centerRectsOverlap,
+  clamp,
+  clampFractionRect,
+  insetRect,
+  rectPixelAspect,
+  reshapeRectToAspect,
+  wallRealSizeCm,
+} from './geometry'
 import type { WallState } from '../types'
 
 describe('geometry', () => {
@@ -27,6 +35,41 @@ describe('geometry', () => {
     expect(centerRectsOverlap(a, { x: 9, y: 0, w: 10, h: 10 })).toBe(true)
     expect(centerRectsOverlap(a, { x: 11, y: 0, w: 10, h: 10 })).toBe(false)
     expect(centerRectsOverlap(a, { x: 12, y: 0, w: 10, h: 10 }, 5)).toBe(true)
+  })
+
+  it('reshapeRectToAspect hits the target pixel aspect, preserving center and area', () => {
+    const img = { w: 1000, h: 1300 }
+    const rect = { x: 0.15, y: 0.1, w: 0.7, h: 0.85 } // 700×1105 px, aspect ≈ 0.633
+    const target = 50 / 70
+    const out = reshapeRectToAspect(rect, target, img)
+    expect(rectPixelAspect(out, img)).toBeCloseTo(target, 6)
+    // center preserved
+    expect(out.x + out.w / 2).toBeCloseTo(rect.x + rect.w / 2, 6)
+    expect(out.y + out.h / 2).toBeCloseTo(rect.y + rect.h / 2, 6)
+    // pixel area preserved
+    const area = (r: typeof rect) => r.w * img.w * (r.h * img.h)
+    expect(area(out)).toBeCloseTo(area(rect), 0)
+  })
+
+  it('reshapeRectToAspect chains losslessly while unclamped', () => {
+    const img = { w: 1000, h: 1000 }
+    let rect = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }
+    const originalArea = rect.w * rect.h
+    rect = reshapeRectToAspect(rect, 3 / 4, img)
+    rect = reshapeRectToAspect(rect, 4 / 3, img)
+    rect = reshapeRectToAspect(rect, 1, img)
+    expect(rectPixelAspect(rect, img)).toBeCloseTo(1, 6)
+    expect(rect.w * rect.h).toBeCloseTo(originalArea, 6)
+  })
+
+  it('reshapeRectToAspect scales down when the target cannot fit the image', () => {
+    const img = { w: 1000, h: 1000 }
+    const rect = { x: 0.05, y: 0.05, w: 0.9, h: 0.9 }
+    const out = reshapeRectToAspect(rect, 5, img) // extremely wide
+    expect(out.w).toBeLessThanOrEqual(1)
+    expect(out.h).toBeLessThanOrEqual(1)
+    expect(out.x).toBeGreaterThanOrEqual(0)
+    expect(rectPixelAspect(out, img)).toBeCloseTo(5, 1)
   })
 
   it('derives the wall rect real height from pixel aspect', () => {

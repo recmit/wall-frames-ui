@@ -1,9 +1,9 @@
 import { create } from 'zustand'
-import type { FrameSpec, Placement, Rect, Unit, WallState } from '../types'
-import { arrange } from '../layout/arrange'
+import type { FrameSpec, OpeningShape, Placement, Rect, Size, Unit, WallState } from '../types'
+import { arrange, type ArrangeStyle } from '../layout/arrange'
 import { composeFrame } from '../compositing/composeFrame'
 import { detectFromBlob } from '../extraction/detect'
-import { insetRect, wallRealSizeCm } from '../utils/geometry'
+import { insetRect, rectPixelAspect, reshapeRectToAspect, wallRealSizeCm } from '../utils/geometry'
 import {
   clearAll,
   deleteBlob,
@@ -25,6 +25,7 @@ interface AppStore {
   placements: Record<string, Placement>
   seed: number
   fits: boolean
+  style: ArrangeStyle
   /** blobId → object URL for anything renderable this session. */
   blobUrls: Record<string, string>
   minGapCm: number
@@ -41,10 +42,19 @@ interface AppStore {
   updateFrame: (id: string, patch: Partial<FrameSpec>) => void
   setFrameImage: (id: string, file: Blob) => Promise<void>
   setFramePhoto: (id: string, file: Blob) => Promise<void>
+  setFrameDimensions: (id: string, outerCm: Size) => void
+  /**
+   * Reshape the crop to match the typed dimensions (the FrameSpec invariant).
+   * Called debounced after dimension edits so intermediate keystrokes (e.g. the
+   * "5" on the way to "50") never clamp the crop against the image bounds.
+   */
+  snapFrameCrop: (id: string) => void
+  setOpeningShape: (id: string, shape: OpeningShape) => Promise<void>
   recompositeFrame: (id: string) => Promise<void>
   duplicateFrame: (id: string) => void
   removeFrame: (id: string) => void
 
+  setStyle: (style: ArrangeStyle) => void
   shuffle: () => void
   arrangeMissing: () => void
   movePlacement: (frameId: string, p: Placement) => void
@@ -56,7 +66,7 @@ function newId(): string {
   return crypto.randomUUID()
 }
 
-async function imageSizeOf(blob: Blob): Promise<{ w: number; h: number }> {
+async function imageSizeOf(blob: Blob): Promise<Size> {
   const bmp = await createImageBitmap(blob)
   const size = { w: bmp.width, h: bmp.height }
   bmp.close()
@@ -66,6 +76,22 @@ async function imageSizeOf(blob: Blob): Promise<{ w: number; h: number }> {
 /** A frame is ready to hang once it has an image and a rendered composite. */
 export function isFrameReady(f: FrameSpec): boolean {
   return f.frameBlobId !== null && f.compositeBlobId !== null
+}
+
+/** Crop aspect must follow the typed dimensions (see FrameSpec invariant). */
+function snapCropToDimensions(f: FrameSpec): Rect {
+  if (!f.frameImageSize) return f.crop
+  return reshapeRectToAspect(f.crop, f.outerCm.w / f.outerCm.h, f.frameImageSize)
+}
+
+/** Fill in fields added after a snapshot was written. */
+function normalizeFrame(f: FrameSpec): FrameSpec {
+  return {
+    ...f,
+    frameImageSize: f.frameImageSize ?? null,
+    openingShape: f.openingShape ?? 'rect',
+    detectedAspectPx: f.detectedAspectPx ?? null,
+  }
 }
 
 export const useAppStore = create<AppStore>((set, get) => {
@@ -95,14 +121,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     if (changed) set({ blobUrls: urls })
   }
 
-  function runArrange(seed: number, onlyMissing: boolean) {
+  function runArrange(seed: number, opts: { onlyMissing: boolean; style: ArrangeStyle }) {
     const s = get()
     if (!s.wall) return
     const wallSize = wallRealSizeCm(s.wall)
     const ready = s.frames.filter(isFrameReady)
-    const toPlace = onlyMissing ? ready.filter((f) => !s.placements[f.id]) : ready
+    const toPlace = opts.onlyMissing ? ready.filter((f) => !s.placements[f.id]) : ready
     if (toPlace.length === 0) return
-    const fixed = onlyMissing
+    const fixed = opts.onlyMissing
       ? ready
           .filter((f) => s.placements[f.id])
           .map((f) => ({ ...s.placements[f.id], w: f.outerCm.w, h: f.outerCm.h }))
@@ -111,7 +137,7 @@ export const useAppStore = create<AppStore>((set, get) => {
       toPlace.map((f) => ({ id: f.id, w: f.outerCm.w, h: f.outerCm.h })),
       wallSize.w,
       wallSize.h,
-      { seed, minGap: s.minGapCm, fixed },
+      { seed, minGap: s.minGapCm, fixed, style: opts.style },
     )
     set((state) => ({
       seed,
@@ -128,6 +154,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     placements: {},
     seed: 1,
     fits: true,
+    style: 'organic',
     blobUrls: {},
     minGapCm: DEFAULT_MIN_GAP_CM,
 
@@ -135,22 +162,45 @@ export const useAppStore = create<AppStore>((set, get) => {
       try {
         const snap = await loadSnapshot()
         if (snap) {
+          const frames = snap.frames.map(normalizeFrame)
           const blobUrls: Record<string, string> = {}
-          const ids = referencedBlobIds(snap)
+          const ids = referencedBlobIds({ wall: snap.wall, frames })
           await Promise.all(
             [...ids].map(async (id) => {
               const blob = await getBlob(id)
               if (blob) blobUrls[id] = URL.createObjectURL(blob)
             }),
           )
+          // Backfill image sizes for frames saved before the field existed.
+          await Promise.all(
+            frames.map(async (f, i) => {
+              if (!f.frameImageSize && f.frameBlobId) {
+                const blob = await getBlob(f.frameBlobId)
+                if (blob) frames[i] = { ...f, frameImageSize: await imageSizeOf(blob) }
+              }
+            }),
+          )
           set({
             unit: snap.unit,
             wall: snap.wall,
-            frames: snap.frames,
+            frames,
             placements: snap.placements,
             seed: snap.seed,
+            style: snap.style ?? 'organic',
             blobUrls,
           })
+          // Enforce the crop-aspect invariant on frames from before the lock
+          // existed; recomposite the ones that actually change.
+          for (const f of get().frames) {
+            const snapped = snapCropToDimensions(f)
+            if (snapped !== f.crop) {
+              const drift = Math.abs(snapped.w - f.crop.w) + Math.abs(snapped.h - f.crop.h)
+              if (drift > 1e-4) {
+                get().updateFrame(f.id, { crop: snapped })
+                void get().recompositeFrame(f.id)
+              }
+            }
+          }
         }
       } finally {
         set({ hydrated: true })
@@ -186,9 +236,12 @@ export const useAppStore = create<AppStore>((set, get) => {
         name: `Frame ${get().frames.length + 1}`,
         frameBlobId: null,
         photoBlobId: null,
+        frameImageSize: null,
         outerCm: { w: 30, h: 40 },
         crop,
         opening: insetRect(crop, 0.125),
+        openingShape: 'rect',
+        detectedAspectPx: null,
         compositeBlobId: null,
       }
       set((s) => ({ frames: [...s.frames, frame] }))
@@ -201,12 +254,18 @@ export const useAppStore = create<AppStore>((set, get) => {
       })),
 
     setFrameImage: async (id, file) => {
-      const blobId = await saveBlob(file)
+      const [blobId, imageSize] = await Promise.all([saveBlob(file), imageSizeOf(file)])
       const detection = await detectFromBlob(file)
+      const f = get().frames.find((x) => x.id === id)
+      if (!f) return
+      const targetAspect = f.outerCm.w / f.outerCm.h
+      const crop = reshapeRectToAspect(detection.crop, targetAspect, imageSize)
       get().updateFrame(id, {
         frameBlobId: blobId,
-        crop: detection.crop,
-        opening: detection.opening,
+        frameImageSize: imageSize,
+        crop,
+        opening: insetRect(crop, 0.125),
+        detectedAspectPx: detection.detected ? rectPixelAspect(detection.crop, imageSize) : null,
       })
       await get().recompositeFrame(id)
       gcBlobs()
@@ -219,13 +278,32 @@ export const useAppStore = create<AppStore>((set, get) => {
       gcBlobs()
     },
 
+    setFrameDimensions: (id, outerCm) => get().updateFrame(id, { outerCm }),
+
+    snapFrameCrop: (id) => {
+      const f = get().frames.find((x) => x.id === id)
+      if (!f) return
+      get().updateFrame(id, { crop: snapCropToDimensions(f) })
+    },
+
+    setOpeningShape: async (id, shape) => {
+      get().updateFrame(id, { openingShape: shape })
+      await get().recompositeFrame(id)
+    },
+
     recompositeFrame: async (id) => {
       const f = get().frames.find((x) => x.id === id)
       if (!f?.frameBlobId) return
       const frameBlob = await getBlob(f.frameBlobId)
       if (!frameBlob) return
       const photoBlob = f.photoBlobId ? await getBlob(f.photoBlobId) : null
-      const composite = await composeFrame(frameBlob, photoBlob ?? null, f.crop, f.opening)
+      const composite = await composeFrame(
+        frameBlob,
+        photoBlob ?? null,
+        f.crop,
+        f.opening,
+        f.openingShape,
+      )
       const compositeBlobId = await saveBlob(composite)
       get().updateFrame(id, { compositeBlobId })
       gcBlobs()
@@ -247,12 +325,20 @@ export const useAppStore = create<AppStore>((set, get) => {
       gcBlobs()
     },
 
-    shuffle: () => {
-      const next = (Math.imul(get().seed, 1664525) + 1013904223) >>> 0 || 1
-      runArrange(next, false)
+    setStyle: (style) => {
+      set({ style })
+      // Switching mechanisms re-lays-out everything in the new style.
+      runArrange(get().seed, { onlyMissing: false, style })
     },
 
-    arrangeMissing: () => runArrange(get().seed, true),
+    shuffle: () => {
+      const next = (Math.imul(get().seed, 1664525) + 1013904223) >>> 0 || 1
+      runArrange(next, { onlyMissing: false, style: get().style })
+    },
+
+    // New frames slot in organically around whatever is already placed,
+    // regardless of style — a full structured re-layout would destroy tweaks.
+    arrangeMissing: () => runArrange(get().seed, { onlyMissing: true, style: 'organic' }),
 
     movePlacement: (frameId, p) => set((s) => ({ placements: { ...s.placements, [frameId]: p } })),
 
@@ -265,6 +351,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         placements: {},
         seed: 1,
         fits: true,
+        style: 'organic',
         blobUrls: {},
         unit: get().unit,
       })
@@ -282,5 +369,6 @@ useAppStore.subscribe((s) => {
     frames: s.frames,
     placements: s.placements,
     seed: s.seed,
+    style: s.style,
   }))
 })

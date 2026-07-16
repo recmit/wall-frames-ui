@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ArrangeStyle } from '../../layout/arrange'
 import { isFrameReady, useAppStore } from '../../state/store'
 import { wallRealSizeCm } from '../../utils/geometry'
 import { cmToUnit, formatLength, unitToCm } from '../../utils/units'
 import { DraggableFrame } from './DraggableFrame'
 import { MeasurementsPanel } from './MeasurementsPanel'
+
+const STYLES: Array<{ id: ArrangeStyle; label: string; hint: string }> = [
+  { id: 'organic', label: 'Organic', hint: 'Compact cluster with even gaps' },
+  { id: 'rows', label: 'Rows', hint: 'Gallery rows, centers aligned per row' },
+  { id: 'eyeline', label: 'Eye-line', hint: 'One horizontal line across the area' },
+]
 
 export function ArrangeStep() {
   const wall = useAppStore((s) => s.wall)
@@ -14,6 +21,8 @@ export function ArrangeStep() {
   const unit = useAppStore((s) => s.unit)
   const minGapCm = useAppStore((s) => s.minGapCm)
   const setMinGap = useAppStore((s) => s.setMinGap)
+  const style = useAppStore((s) => s.style)
+  const setStyle = useAppStore((s) => s.setStyle)
   const shuffle = useAppStore((s) => s.shuffle)
   const arrangeMissing = useAppStore((s) => s.arrangeMissing)
   const movePlacement = useAppStore((s) => s.movePlacement)
@@ -57,6 +66,18 @@ export function ArrangeStep() {
     <section className="step-panel">
       <div className="arrange-toolbar">
         <h2>3. Arrange</h2>
+        <div className="rect-toggle">
+          {STYLES.map((s) => (
+            <button
+              key={s.id}
+              className={`chip ${style === s.id ? 'chip-active' : ''}`}
+              title={s.hint}
+              onClick={() => setStyle(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
         <label className="field-inline">
           <span>Min spacing: {formatLength(minGapCm, unit, 1)}</span>
           <input
@@ -73,8 +94,8 @@ export function ArrangeStep() {
         </button>
       </div>
       <p className="muted">
-        Drag frames to fine-tune. "New arrangement" proposes a fresh well-distributed layout using
-        the spacing above.
+        Pick a style, then hit "New arrangement" for fresh takes on it — or drag frames to
+        fine-tune. Switching style re-arranges everything.
       </p>
 
       {!fits && (

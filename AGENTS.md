@@ -30,9 +30,9 @@ src/
 ├── state/persist.ts          # IndexedDB: blob store + debounced JSON snapshot
 ├── utils/units.ts            # cm ↔ inch conversion/formatting
 ├── utils/geometry.ts         # rect math (clamp, overlap, inset, wall scale)
-├── layout/arrange.ts         # seeded force layout (repulsion + containment + centering)
+├── layout/arrange.ts         # seeded layouts: organic (force+compaction+alignment), rows, eyeline
 ├── extraction/detect.ts      # FrameDetector interface + white-bg heuristic (AI: see ROADMAP)
-├── compositing/composeFrame.ts # canvas: crop region + photo cover-fit into opening → Blob
+├── compositing/composeFrame.ts # canvas: crop region + photo cover-fit into shaped opening → Blob
 └── components/
     ├── common/               # ImageDrop (upload), RectOverlayEditor (drag/resize rects)
     ├── wall/WallStep.tsx     # step 1: wall photo, hanging-area rect, real width
@@ -48,10 +48,19 @@ src/
   display size. `FrameSpec.crop` and `.opening` are fractions of the ORIGINAL product image.
 - **`FrameSpec.crop` defines the frame's real-world extent**: `outerCm` maps to the crop
   region, not the raw uploaded image (product photos have background padding).
+- **The crop's pixel aspect always equals `outerCm.w / outerCm.h`** (the typed dimensions
+  are ground truth; the crop reshapes to follow via `reshapeRectToAspect`, and the rect
+  editor resizes it ratio-locked), so composites are never distorted on the wall. The raw
+  detected aspect is kept in `detectedAspectPx` purely to warn on >10% disagreement.
 - **`Placement` is the frame's CENTER in cm** relative to the top-left of the wall rect.
 - **`arrange()` is pure and seeded** — same inputs ⇒ same layout. "New arrangement" just
-  advances the seed. Failed layouts return `fits: false` (UI shows a warning banner); when
-  `fits` is true, no-overlap and containment are guaranteed. Keep it dependency-free.
+  advances the seed. Three styles: `organic` (force layout with compaction + center-line
+  alignment), `rows`, `eyeline`; `fixed` frames are honored only by organic (used when
+  slotting in newly added frames). Failed layouts return `fits: false` (UI shows a warning
+  banner); when `fits` is true, no-overlap and containment are guaranteed. Keep it
+  dependency-free.
+- **Opening shapes** (`rect`/`rounded`/`oval`/`arch`) only affect the canvas clip path in
+  `composeFrame` — the opening stays a bounding-box Rect in the model.
 - **Blobs live in IndexedDB, referenced by id.** `state/persist.ts` owns storage;
   `store.ts` keeps an in-memory blobId → object-URL map and garbage-collects unreferenced
   blobs. Never put blobs or object URLs in the persisted snapshot.
@@ -68,12 +77,17 @@ preview) and walk the smoke flow:
 1. Upload a wall photo → drag the hanging-area rect → enter a width (e.g. 200 cm); the
    derived height should match the rect's aspect ratio.
 2. Add a frame: upload a product image with background padding → the crop should hug the
-   frame automatically; upload an inner photo → the preview shows it inside the opening.
-3. Add a second frame with different dimensions → Arrange tab: sizes must be proportional
+   frame automatically (reshaped to the typed W:H ratio); upload an inner photo → the
+   preview shows it inside the opening. Enter dimensions whose ratio is >10% off the
+   photo → a mismatch warning must appear; correct them → it clears and the crop snaps.
+3. Switch the opening shape to Oval → the preview clips the photo to an ellipse.
+4. Add a second frame with different dimensions → Arrange tab: sizes must be proportional
    (a 50 cm frame ≈ ¼ of a 200 cm area), frames well-distributed, none overlapping.
-4. Shuffle several times, drag a frame (it must clamp to the area), and check the
-   measurements table updates and matches the visual position.
-5. Reload the page — everything must restore from IndexedDB.
+5. Try all three styles: Organic (compact cluster, frames snapped to shared center
+   lines), Rows (aligned rows), Eye-line (single center line; warns when it can't fit).
+   Shuffle several times per style, drag a frame (it must clamp to the area), and check
+   the measurements table updates and matches the visual position.
+6. Reload the page — everything must restore from IndexedDB.
 
 Test images can be generated with a small node script (solid-color PNGs with white padding
 exercise the auto-crop heuristic).

@@ -1,7 +1,12 @@
 import { createStore, del, get, set, clear } from 'idb-keyval'
+import type { ArrangeStyle } from '../layout/arrange'
 import type { FrameSpec, Placement, Unit, WallState } from '../types'
 
-/** Everything except blobs, saved as one JSON-serializable snapshot. */
+/**
+ * Everything except blobs, saved as one JSON-serializable snapshot.
+ * New optional fields default on load (see store.hydrate) rather than bumping
+ * the version, so older snapshots keep working.
+ */
 export interface Snapshot {
   version: 1
   unit: Unit
@@ -9,6 +14,7 @@ export interface Snapshot {
   frames: FrameSpec[]
   placements: Record<string, Placement>
   seed: number
+  style?: ArrangeStyle
 }
 
 // idb-keyval supports exactly one object store per database, so blobs and the

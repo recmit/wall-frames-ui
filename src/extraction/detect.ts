@@ -120,8 +120,12 @@ export function defaultDetection(): DetectionResult {
   return { crop: FULL_IMAGE_CROP, opening: insetRect(FULL_IMAGE_CROP, 0.125) }
 }
 
-/** Browser helper: downsample a blob onto a canvas and run the heuristic detector. */
-export async function detectFromBlob(blob: Blob): Promise<DetectionResult> {
+/**
+ * Browser helper: downsample a blob onto a canvas and run the heuristic detector.
+ * `detected` distinguishes a genuine hit from the full-image fallback, so callers
+ * only trust (and warn about) real detections.
+ */
+export async function detectFromBlob(blob: Blob): Promise<DetectionResult & { detected: boolean }> {
   try {
     const bitmap = await createImageBitmap(blob)
     const maxDim = 256
@@ -132,12 +136,12 @@ export async function detectFromBlob(blob: Blob): Promise<DetectionResult> {
     canvas.width = w
     canvas.height = h
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    if (!ctx) return defaultDetection()
+    if (!ctx) return { ...defaultDetection(), detected: false }
     ctx.drawImage(bitmap, 0, 0, w, h)
     bitmap.close()
     const result = await new HeuristicDetector().detect(ctx.getImageData(0, 0, w, h))
-    return result ?? defaultDetection()
+    return result ? { ...result, detected: true } : { ...defaultDetection(), detected: false }
   } catch {
-    return defaultDetection()
+    return { ...defaultDetection(), detected: false }
   }
 }

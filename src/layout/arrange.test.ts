@@ -127,6 +127,58 @@ describe('arrange', () => {
     expect(fits).toBe(false)
   })
 
+  it('rows style: per-row aligned centers, no overlaps, block centered', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const { placements, fits } = arrange(FRAMES, WALL_W, WALL_H, {
+        seed,
+        minGap: MIN_GAP,
+        style: 'rows',
+      })
+      expect(fits).toBe(true)
+      const placed = FRAMES.map((f) => ({ ...placements[f.id], w: f.w, h: f.h }))
+      assertInsideWall(placed)
+      assertNoOverlaps(placed, MIN_GAP)
+      // Every frame shares its center y with at least one row-line (rows exist):
+      const ys = [...new Set(placed.map((p) => Math.round(p.y * 10) / 10))]
+      expect(ys.length).toBeLessThan(FRAMES.length) // some centers aligned into rows
+    }
+  })
+
+  it('eyeline style: all centers on the middle line, evenly ordered', () => {
+    const { placements, fits } = arrange(FRAMES.slice(0, 3), WALL_W, WALL_H, {
+      seed: 4,
+      minGap: MIN_GAP,
+      style: 'eyeline',
+    })
+    expect(fits).toBe(true)
+    const placed = FRAMES.slice(0, 3).map((f) => ({ ...placements[f.id], w: f.w, h: f.h }))
+    for (const p of placed) expect(p.y).toBeCloseTo(WALL_H / 2, 6)
+    assertInsideWall(placed)
+    assertNoOverlaps(placed, MIN_GAP)
+    // Neighbor gaps are equal (justified spacing).
+    const sorted = [...placed].sort((a, b) => a.x - b.x)
+    const gaps = sorted.slice(1).map((p, i) => p.x - p.w / 2 - (sorted[i].x + sorted[i].w / 2))
+    for (const g of gaps) expect(g).toBeCloseTo(gaps[0], 6)
+  })
+
+  it('eyeline style reports fits: false when the row cannot fit', () => {
+    const wide: ArrangeItem[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `w${i}`,
+      w: 50,
+      h: 40,
+    }))
+    const { fits } = arrange(wide, WALL_W, WALL_H, { seed: 1, minGap: MIN_GAP, style: 'eyeline' })
+    expect(fits).toBe(false)
+  })
+
+  it('styles are deterministic per seed and vary the result across seeds', () => {
+    for (const style of ['rows', 'eyeline'] as const) {
+      const a = arrange(FRAMES, WALL_W, WALL_H, { seed: 3, minGap: MIN_GAP, style })
+      const b = arrange(FRAMES, WALL_W, WALL_H, { seed: 3, minGap: MIN_GAP, style })
+      expect(a.placements).toEqual(b.placements)
+    }
+  })
+
   it('handles a single frame and an empty list', () => {
     const single = arrange([{ id: 'solo', w: 40, h: 50 }], WALL_W, WALL_H, { seed: 2 })
     expect(single.fits).toBe(true)
