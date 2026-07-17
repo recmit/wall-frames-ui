@@ -5,6 +5,7 @@ import {
   clampFractionRect,
   insetRect,
   rectPixelAspect,
+  referenceAccuracy,
   reshapeRectToAspect,
   wallRealSizeCm,
 } from './geometry'
@@ -78,9 +79,78 @@ describe('geometry', () => {
       imageSize: { w: 4000, h: 3000 },
       rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, // 2000×1500 px
       realWidthCm: 200,
+      scaleMode: 'measured',
+      reference: null,
     }
     const size = wallRealSizeCm(wall)
-    expect(size.w).toBe(200)
+    expect(size.w).toBeCloseTo(200)
     expect(size.h).toBeCloseTo(150)
+  })
+
+  it('derives scale from a reference object of known size', () => {
+    const wall: WallState = {
+      imageBlobId: 'x',
+      imageSize: { w: 4000, h: 3000 },
+      rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, // 2000×1500 px
+      realWidthCm: 999, // must be ignored in reference mode
+      scaleMode: 'reference',
+      // A4 landscape, 29.7 cm spanning 10% of a 4000 px image → 400 px
+      // → 0.07425 cm/px → area = 2000 px → 148.5 cm wide.
+      reference: {
+        presetId: 'a4',
+        widthCm: 29.7,
+        heightCm: 21,
+        rect: { x: 0.4, y: 0.4, w: 0.1, h: 0.0705 },
+      },
+    }
+    const size = wallRealSizeCm(wall)
+    expect(size.w).toBeCloseTo(148.5)
+    expect(size.h).toBeCloseTo(111.375)
+  })
+
+  it('falls back to measured width when reference mode has no object', () => {
+    const wall: WallState = {
+      imageBlobId: 'x',
+      imageSize: { w: 4000, h: 3000 },
+      rect: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 },
+      realWidthCm: 200,
+      scaleMode: 'reference',
+      reference: null,
+    }
+    expect(wallRealSizeCm(wall).w).toBeCloseTo(200)
+  })
+
+  it('estimates reference accuracy honestly (coin-sized objects flagged)', () => {
+    const base: WallState = {
+      imageBlobId: 'x',
+      imageSize: { w: 4000, h: 3000 },
+      rect: { x: 0, y: 0, w: 0.625, h: 0.5 }, // 2500 px wide area
+      realWidthCm: 0,
+      scaleMode: 'reference',
+      reference: null,
+    }
+    // A4 spanning 400 px: 3/400 = 0.75% error.
+    const a4 = referenceAccuracy({
+      ...base,
+      reference: {
+        presetId: 'a4',
+        widthCm: 29.7,
+        heightCm: 21,
+        rect: { x: 0, y: 0, w: 0.1, h: 0.07 },
+      },
+    })
+    expect(a4).not.toBeNull()
+    expect(a4!.scaleError).toBeCloseTo(3 / 400)
+    // Coin-sized: 2.4 cm spanning 40 px → 7.5% error — over any sane threshold.
+    const coin = referenceAccuracy({
+      ...base,
+      reference: {
+        presetId: 'custom',
+        widthCm: 2.4,
+        heightCm: 2.4,
+        rect: { x: 0, y: 0, w: 0.01, h: 0.01 },
+      },
+    })
+    expect(coin!.scaleError).toBeGreaterThan(0.05)
   })
 })

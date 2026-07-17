@@ -483,6 +483,12 @@ body {
   align-items: center;
 }
 
+.preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .chip {
   border: 1px solid var(--border);
   background: var(--panel);

@@ -44,6 +44,12 @@ src/
 
 - **All real-world lengths are stored in cm.** Inches exist only at the display/input
   boundary (`utils/units.ts`). Never store inches.
+- **Wall scale has two modes** (`WallState.scaleMode`): `measured` (user-entered
+  `realWidthCm` of the hanging area) or `reference` (an object of known size marked in the
+  photo — presets in `utils/referenceObjects.ts`, math + honest accuracy estimate in
+  `utils/geometry.ts: wallCmPerPx / referenceAccuracy`). All consumers go through
+  `wallRealSizeCm`; never read `realWidthCm` directly. The reference object must lie flat
+  in the wall plane — the UI says so; don't remove that hint.
 - **Rects over images are stored as fractions (0..1) of the image**, so they survive any
   display size. `FrameSpec.crop` and `.opening` are fractions of the ORIGINAL product image.
 - **`FrameSpec.crop` defines the frame's real-world extent**: `outerCm` maps to the crop
@@ -75,7 +81,11 @@ UI changes: launch the dev server (`.claude/launch.json` has a `dev` config for 
 preview) and walk the smoke flow:
 
 1. Upload a wall photo → drag the hanging-area rect → enter a width (e.g. 200 cm); the
-   derived height should match the rect's aspect ratio.
+   derived height should match the rect's aspect ratio. Switch to "Reference object"
+   mode: the derived area size must equal (area px / object px) × object width for the
+   chosen preset, the marking rect must resize ratio-locked, and shrinking it must
+   eventually flip the accuracy line into a too-small warning. Switching back to
+   "I measured it" must restore the entered width.
 2. Add a frame: upload a product image with background padding → the crop should hug the
    frame automatically (reshaped to the typed W:H ratio); upload an inner photo → the
    preview shows it inside the opening. Enter dimensions whose ratio is >10% off the

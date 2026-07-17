@@ -1,9 +1,25 @@
 import { create } from 'zustand'
-import type { FrameSpec, OpeningShape, Placement, Rect, Size, Unit, WallState } from '../types'
+import type {
+  FrameSpec,
+  OpeningShape,
+  Placement,
+  Rect,
+  ScaleMode,
+  Size,
+  Unit,
+  WallState,
+} from '../types'
 import { arrange, type ArrangeStyle } from '../layout/arrange'
 import { composeFrame } from '../compositing/composeFrame'
 import { detectFromBlob } from '../extraction/detect'
-import { insetRect, rectPixelAspect, reshapeRectToAspect, wallRealSizeCm } from '../utils/geometry'
+import {
+  clampFractionRect,
+  insetRect,
+  rectPixelAspect,
+  reshapeRectToAspect,
+  wallRealSizeCm,
+} from '../utils/geometry'
+import { referencePreset } from '../utils/referenceObjects'
 import {
   clearAll,
   deleteBlob,
@@ -37,6 +53,14 @@ interface AppStore {
   setWallImage: (file: Blob) => Promise<void>
   setWallRect: (rect: Rect) => void
   setRealWidthCm: (cm: number) => void
+  setScaleMode: (mode: ScaleMode) => void
+  setReferencePreset: (presetId: string) => void
+  /** Custom object dimensions; the marking rect reshapes via snapReferenceRect. */
+  setReferenceSize: (size: Size) => void
+  /** Reshape the marking rect to the object's aspect (debounced after size edits). */
+  snapReferenceRect: () => void
+  setReferenceRect: (rect: Rect) => void
+  rotateReference: () => void
 
   addFrame: () => string
   updateFrame: (id: string, patch: Partial<FrameSpec>) => void
@@ -92,6 +116,18 @@ function normalizeFrame(f: FrameSpec): FrameSpec {
     openingShape: f.openingShape ?? 'rect',
     detectedAspectPx: f.detectedAspectPx ?? null,
   }
+}
+
+function normalizeWall(w: WallState | null): WallState | null {
+  if (!w) return null
+  return { ...w, scaleMode: w.scaleMode ?? 'measured', reference: w.reference ?? null }
+}
+
+/** A fresh marking rect for a reference object: small, centered, correct aspect. */
+function makeReferenceRect(wall: WallState, widthCm: number, heightCm: number): Rect {
+  const wFrac = 0.15
+  const hFrac = (wFrac * wall.imageSize.w * heightCm) / (widthCm * wall.imageSize.h)
+  return clampFractionRect({ x: 0.5 - wFrac / 2, y: 0.5 - hFrac / 2, w: wFrac, h: hFrac }, 0.01)
 }
 
 export const useAppStore = create<AppStore>((set, get) => {
@@ -182,7 +218,7 @@ export const useAppStore = create<AppStore>((set, get) => {
           )
           set({
             unit: snap.unit,
-            wall: snap.wall,
+            wall: normalizeWall(snap.wall),
             frames,
             placements: snap.placements,
             seed: snap.seed,
@@ -219,6 +255,8 @@ export const useAppStore = create<AppStore>((set, get) => {
           imageSize,
           rect: prev?.rect ?? { x: 0.15, y: 0.15, w: 0.7, h: 0.55 },
           realWidthCm: prev?.realWidthCm ?? 200,
+          scaleMode: prev?.scaleMode ?? 'measured',
+          reference: prev?.reference ?? null,
         },
       })
       gcBlobs()
@@ -227,6 +265,76 @@ export const useAppStore = create<AppStore>((set, get) => {
     setWallRect: (rect) => set((s) => (s.wall ? { wall: { ...s.wall, rect } } : {})),
 
     setRealWidthCm: (cm) => set((s) => (s.wall ? { wall: { ...s.wall, realWidthCm: cm } } : {})),
+
+    setScaleMode: (mode) =>
+      set((s) => {
+        if (!s.wall) return {}
+        // Entering reference mode for the first time seeds a default object (A4).
+        const reference =
+          mode === 'reference' && !s.wall.reference
+            ? {
+                presetId: 'a4',
+                widthCm: referencePreset('a4').widthCm,
+                heightCm: referencePreset('a4').heightCm,
+                rect: makeReferenceRect(
+                  s.wall,
+                  referencePreset('a4').widthCm,
+                  referencePreset('a4').heightCm,
+                ),
+              }
+            : s.wall.reference
+        return { wall: { ...s.wall, scaleMode: mode, reference } }
+      }),
+
+    setReferencePreset: (presetId) =>
+      set((s) => {
+        if (!s.wall) return {}
+        const preset = referencePreset(presetId)
+        // Custom keeps whatever dimensions were last entered.
+        const widthCm =
+          presetId === 'custom' ? (s.wall.reference?.widthCm ?? preset.widthCm) : preset.widthCm
+        const heightCm =
+          presetId === 'custom' ? (s.wall.reference?.heightCm ?? preset.heightCm) : preset.heightCm
+        const rect = s.wall.reference
+          ? reshapeRectToAspect(s.wall.reference.rect, widthCm / heightCm, s.wall.imageSize)
+          : makeReferenceRect(s.wall, widthCm, heightCm)
+        return { wall: { ...s.wall, reference: { presetId, widthCm, heightCm, rect } } }
+      }),
+
+    setReferenceSize: (size) =>
+      set((s) =>
+        s.wall?.reference
+          ? {
+              wall: {
+                ...s.wall,
+                reference: { ...s.wall.reference, widthCm: size.w, heightCm: size.h },
+              },
+            }
+          : {},
+      ),
+
+    snapReferenceRect: () =>
+      set((s) => {
+        const ref = s.wall?.reference
+        if (!s.wall || !ref) return {}
+        const rect = reshapeRectToAspect(ref.rect, ref.widthCm / ref.heightCm, s.wall.imageSize)
+        return { wall: { ...s.wall, reference: { ...ref, rect } } }
+      }),
+
+    setReferenceRect: (rect) =>
+      set((s) =>
+        s.wall?.reference ? { wall: { ...s.wall, reference: { ...s.wall.reference, rect } } } : {},
+      ),
+
+    rotateReference: () =>
+      set((s) => {
+        const ref = s.wall?.reference
+        if (!s.wall || !ref) return {}
+        const widthCm = ref.heightCm
+        const heightCm = ref.widthCm
+        const rect = reshapeRectToAspect(ref.rect, widthCm / heightCm, s.wall.imageSize)
+        return { wall: { ...s.wall, reference: { ...ref, widthCm, heightCm, rect } } }
+      }),
 
     addFrame: () => {
       const id = newId()

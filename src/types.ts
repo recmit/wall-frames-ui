@@ -16,18 +16,36 @@ export type Unit = 'cm' | 'in'
 /** Shape of the mat opening a photo shows through. */
 export type OpeningShape = 'rect' | 'rounded' | 'oval' | 'arch'
 
+/** How the photo's pixel↔cm scale is established. */
+export type ScaleMode = 'measured' | 'reference'
+
+/**
+ * An object of known real-world size visible in the wall photo (taped flat ON
+ * the wall — anything off-plane silently corrupts the scale). `rect` marks it
+ * in the image, aspect-locked to widthCm:heightCm.
+ */
+export interface ReferenceObject {
+  presetId: string
+  widthCm: number
+  heightCm: number
+  rect: Rect // fraction of image
+}
+
 /**
  * The wall photo and the user-selected hanging area.
  * `rect` is stored as fractions (0..1) of the image so it is resolution-independent.
- * All real-world lengths in the app are stored in cm; `realWidthCm` is the measured
- * width of `rect`, and its height is derived from the pixel aspect ratio
- * (assumes a straight-on photo).
+ * All real-world lengths in the app are stored in cm. Scale comes either from
+ * `realWidthCm` (the user measured the area's width) or from a `reference`
+ * object of known size in the photo; height is always derived from pixel
+ * aspect ratios (assumes a straight-on photo).
  */
 export interface WallState {
   imageBlobId: string
   imageSize: Size // natural pixels
   rect: Rect // fraction of image
   realWidthCm: number
+  scaleMode: ScaleMode
+  reference: ReferenceObject | null
 }
 
 /**

@@ -76,11 +76,46 @@ export function reshapeRectToAspect(rect: Rect, targetPxAspect: number, img: Siz
   )
 }
 
+/**
+ * The photo's scale in cm per pixel. In `reference` mode it comes from the
+ * known-size object marked in the photo; otherwise (or when no reference is
+ * set) from the user-measured width of the hanging area.
+ */
+export function wallCmPerPx(wall: WallState): number {
+  if (wall.scaleMode === 'reference' && wall.reference) {
+    const refPxW = wall.reference.rect.w * wall.imageSize.w
+    if (refPxW > 0) return wall.reference.widthCm / refPxW
+  }
+  const pxW = wall.rect.w * wall.imageSize.w
+  return pxW > 0 ? wall.realWidthCm / pxW : 0
+}
+
 /** Real-world size in cm of the wall's selected rect (height derived from pixel aspect). */
 export function wallRealSizeCm(wall: WallState): Size {
-  const pxW = wall.rect.w * wall.imageSize.w
-  const pxH = wall.rect.h * wall.imageSize.h
-  const w = wall.realWidthCm
-  const h = pxW > 0 ? (pxH / pxW) * w : 0
-  return { w, h }
+  const cmPerPx = wallCmPerPx(wall)
+  return {
+    w: wall.rect.w * wall.imageSize.w * cmPerPx,
+    h: wall.rect.h * wall.imageSize.h * cmPerPx,
+  }
+}
+
+/** Assumed pixel error when a human drags a box around the reference object. */
+export const REF_MARKING_ERROR_PX = 3
+
+export interface ReferenceAccuracy {
+  /** Width of the marked object in image pixels. */
+  refPxW: number
+  /** Relative scale error, e.g. 0.02 = 2%. */
+  scaleError: number
+  /** That error expressed in cm across the hanging area's width. */
+  areaErrorCm: number
+}
+
+/** Honest accuracy estimate for reference-object calibration (null when N/A). */
+export function referenceAccuracy(wall: WallState): ReferenceAccuracy | null {
+  if (wall.scaleMode !== 'reference' || !wall.reference) return null
+  const refPxW = wall.reference.rect.w * wall.imageSize.w
+  if (refPxW <= 0) return null
+  const scaleError = REF_MARKING_ERROR_PX / refPxW
+  return { refPxW, scaleError, areaErrorCm: wallRealSizeCm(wall).w * scaleError }
 }
