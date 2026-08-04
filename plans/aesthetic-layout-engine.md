@@ -194,6 +194,40 @@ Follow the verification section of AGENTS.md. Specifically for this work:
 - Note in the browser: the in-app preview's `javascript_tool` runs in an isolated world, so
   simulating file uploads requires injecting a `<script>` tag into the page's main world.
 
+## Ideas beyond these three phases
+
+Discussed with the user on 2026-08-04 and deliberately not folded into the phases above —
+each is independent, and the first four are the highest visual payoff per line of code.
+
+1. **Cast shadows on placed frames.** One consistent light direction, offset and blur
+   scaled by frame size, in `DraggableFrame`. Does more for "does this look real" than any
+   engine feature. Pure CSS.
+2. **Candidate picker instead of weight sliders.** Phase 2 as specced auto-picks the best
+   layout and hides five weight sliders behind "Advanced". The user wants to judge by eye,
+   so promote the optional follow-up to the main interaction: "New arrangement" shows 4
+   thumbnails rendered on the real wall photo and the user clicks one. Scoring still ranks
+   which four to offer. Sliders become optional, or never.
+3. **Optical spacing.** Replace the single `minGap` with a gap scaled by the pair's size
+   (roughly `minGap × f(√area)`), so two small frames sit tighter than a small beside a
+   large. A change inside `separationSweep`. This is the difference between "generated"
+   and "hung by a person".
+4. **Floor line → true eye level.** An optional floor line marked on the wall photo (same
+   `RectOverlayEditor` machinery) lets the app center compositions at the museum standard
+   ~145 cm and report heights from the floor in the measurements table.
+5. **Furniture anchor ("over the sofa").** Mark the sofa/console rect; the composition
+   targets ~⅔–¾ of its width and sits 15–25 cm above it. Phase 1's rect UI reused as an
+   attractor rather than a repeller, so it is nearly free once zones exist — and it is the
+   most common real-world case.
+6. **Visual weight from the images.** Sample mean luminance of each composite (already
+   generated in `composeFrame`) and weight the balance metric by `area × darkness`. Dark,
+   busy pictures read heavier and want to sit lower and more central.
+7. **Symmetry style.** Mirrored pairs about the vertical center line — the classic
+   decorator look, distinct from the symmetry _force_ mentioned in phase 3.
+8. **Layout history.** ←/→ through the last N arrangements with the option to pin
+   favourites; today a shuffle destroys the good layout you just had.
+9. **Annotations on the wall photo**: nail/hook markers and dimension lines, toggleable.
+   That data currently only exists in the measurements table.
+
 ## Out of scope here (see ROADMAP.md)
 
 AI-assisted frame extraction, perspective correction, alpha-mask frame silhouettes, PNG
