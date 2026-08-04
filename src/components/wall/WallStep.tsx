@@ -9,6 +9,38 @@ import { RectOverlayEditor } from '../common/RectOverlayEditor'
 /** Above this relative scale error the object is too small in the photo to trust. */
 const ACCURACY_WARN_FRACTION = 0.04
 
+const ONBOARDING_DISMISSED_KEY = 'wf-onboarding-dismissed'
+
+function OnboardingNote() {
+  const [dismissed, setDismissed] = useState(
+    () => localStorage.getItem(ONBOARDING_DISMISSED_KEY) === '1',
+  )
+  if (dismissed) return null
+  return (
+    <div className="onboarding-note">
+      <p>
+        Upload a photo of your wall, add your frames with their real dimensions, then arrange them
+        at true scale before you drill a single hole. Everything stays on this device — nothing is
+        ever uploaded anywhere.
+      </p>
+      <p>
+        Planning your own wall? Install this as an app so your project doesn't get cleared: share
+        icon → <strong>Add to Dock</strong> (Mac) or <strong>Add to Home Screen</strong>{' '}
+        (iPhone/iPad).
+      </p>
+      <button
+        className="btn btn-small"
+        onClick={() => {
+          localStorage.setItem(ONBOARDING_DISMISSED_KEY, '1')
+          setDismissed(true)
+        }}
+      >
+        Got it
+      </button>
+    </div>
+  )
+}
+
 export function WallStep() {
   const wall = useAppStore((s) => s.wall)
   const unit = useAppStore((s) => s.unit)
@@ -31,6 +63,7 @@ export function WallStep() {
     return (
       <section className="step-panel">
         <h2>1. Your wall</h2>
+        <OnboardingNote />
         <p className="muted">
           Take a photo of the wall straight-on (not at an angle) and upload it here.
         </p>
