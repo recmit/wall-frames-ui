@@ -2,6 +2,9 @@
 
 Plan a gallery wall before you pick up a hammer.
 
+**→ [Open the app](https://recmit.github.io/wall-frames-ui/)** — nothing to install, no
+account, and your photos never leave your browser.
+
 1. **Wall** — upload a straight-on photo of your wall, drag a rectangle over the hanging
    area, and enter its real width. That single measurement calibrates everything.
 2. **Frames** — for each frame you own (or plan to buy), upload its product photo (the
