@@ -179,14 +179,16 @@ export default function App() {
         >
           ← Back
         </button>
-        <button
-          className="btn btn-small btn-primary"
-          disabled={!nextStep || !nextStep.enabled}
-          title={nextStep && !nextStep.enabled ? nextStep.hint : undefined}
-          onClick={() => nextStep?.enabled && setStep(nextStep.id)}
-        >
-          {nextStep ? `Next: ${nextStep.label} →` : 'Done'}
-        </button>
+        {nextStep && (
+          <button
+            className="btn btn-small btn-primary"
+            disabled={!nextStep.enabled}
+            title={!nextStep.enabled ? nextStep.hint : undefined}
+            onClick={() => nextStep.enabled && setStep(nextStep.id)}
+          >
+            Next: {nextStep.label} →
+          </button>
+        )}
       </div>
 
       <main>
