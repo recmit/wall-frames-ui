@@ -46,9 +46,16 @@ and download as PNG. All inputs (blobs, placements, scale math) already exist in
 While dragging in `arrange/DraggableFrame.tsx`, snap to edges/centers of other frames with
 guide lines. Keep the snap logic pure (like `layout/arrange.ts`) so it's testable.
 
+## Layout aesthetics — planned in detail
+
+No-go zones (obstacles frames must avoid), best-of-N candidate generation with a tunable
+aesthetic score, and a wider style library (hero/salon, grid, staircase, masonry) plus new
+force flavors. Fully specced in [plans/aesthetic-layout-engine.md](plans/aesthetic-layout-engine.md)
+— start there rather than improvising on `layout/arrange.ts`.
+
 ## Smaller ideas
 
 - Multiple saved projects / named walls.
-- More arrangement styles (grid for equal-sized frames, column/masonry) alongside
-  organic/rows/eyeline in `layout/arrange.ts`.
+- Live physics while dragging: neighbours pushed aside in real time (the solver is fast
+  enough to run per pointer move).
 - Frame quantity field (duplicate currently covers this).
