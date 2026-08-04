@@ -209,44 +209,49 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
           setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
         }
       />
-      {rects.map((r) => {
-        const isActive = r.id === activeId
-        return (
-          <div
-            key={r.id}
-            className={`overlay-rect ${isActive ? 'active' : ''}`}
-            style={{
-              left: `${r.rect.x * 100}%`,
-              top: `${r.rect.y * 100}%`,
-              width: `${r.rect.w * 100}%`,
-              height: `${r.rect.h * 100}%`,
-              borderRadius: r.shape ? SHAPE_RADIUS[r.shape] : undefined,
-              // Custom property drives border/handle/label colors in CSS.
-              ['--rect-color' as string]: r.color,
-            }}
-            onPointerDown={(e) => {
-              if (isActive) {
-                startDrag(e, { kind: 'move', start: toFraction(e), orig: r.rect })
-              } else {
-                e.stopPropagation()
-                onActivate?.(r.id)
-              }
-            }}
-          >
-            <span className="overlay-label">{r.label}</span>
-            {isActive &&
-              HANDLES.map((dir) => (
-                <span
-                  key={dir}
-                  className={`overlay-handle handle-${dir}`}
-                  onPointerDown={(e) =>
-                    startDrag(e, { kind: 'resize', dir, start: toFraction(e), orig: r.rect })
-                  }
-                />
-              ))}
-          </div>
-        )
-      })}
+      {/* Render the active rect last so it's on top for both painting and hit-testing —
+          otherwise a smaller/later rect (e.g. the opening nested inside the frame edge)
+          would always steal clicks meant for whichever rect the user has selected. */}
+      {[...rects.filter((r) => r.id !== activeId), ...rects.filter((r) => r.id === activeId)].map(
+        (r) => {
+          const isActive = r.id === activeId
+          return (
+            <div
+              key={r.id}
+              className={`overlay-rect ${isActive ? 'active' : ''}`}
+              style={{
+                left: `${r.rect.x * 100}%`,
+                top: `${r.rect.y * 100}%`,
+                width: `${r.rect.w * 100}%`,
+                height: `${r.rect.h * 100}%`,
+                borderRadius: r.shape ? SHAPE_RADIUS[r.shape] : undefined,
+                // Custom property drives border/handle/label colors in CSS.
+                ['--rect-color' as string]: r.color,
+              }}
+              onPointerDown={(e) => {
+                if (isActive) {
+                  startDrag(e, { kind: 'move', start: toFraction(e), orig: r.rect })
+                } else {
+                  e.stopPropagation()
+                  onActivate?.(r.id)
+                }
+              }}
+            >
+              <span className="overlay-label">{r.label}</span>
+              {isActive &&
+                HANDLES.map((dir) => (
+                  <span
+                    key={dir}
+                    className={`overlay-handle handle-${dir}`}
+                    onPointerDown={(e) =>
+                      startDrag(e, { kind: 'resize', dir, start: toFraction(e), orig: r.rect })
+                    }
+                  />
+                ))}
+            </div>
+          )
+        },
+      )}
     </div>
   )
 }

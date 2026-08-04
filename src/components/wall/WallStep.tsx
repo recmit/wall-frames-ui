@@ -4,6 +4,7 @@ import { referenceAccuracy, wallRealSizeCm } from '../../utils/geometry'
 import { REFERENCE_PRESETS } from '../../utils/referenceObjects'
 import { cmToUnit, formatLength, formatSize, unitToCm } from '../../utils/units'
 import { ImageDrop } from '../common/ImageDrop'
+import { NumberField } from '../common/NumberField'
 import { RectOverlayEditor } from '../common/RectOverlayEditor'
 
 /** Above this relative scale error the object is too small in the photo to trust. */
@@ -24,9 +25,9 @@ function OnboardingNote() {
         ever uploaded anywhere.
       </p>
       <p>
-        Planning your own wall? Install this as an app so your project doesn't get cleared: share
-        icon → <strong>Add to Dock</strong> (Mac) or <strong>Add to Home Screen</strong>{' '}
-        (iPhone/iPad).
+        Planning your own wall? Install this as an app so your project doesn't get cleared — in
+        Safari: <strong>File menu → Add to Dock</strong>. In Chrome: click the install icon at the
+        right of the address bar. On iPhone/iPad: share icon → <strong>Add to Home Screen</strong>.
       </p>
       <button
         className="btn btn-small"
@@ -41,7 +42,12 @@ function OnboardingNote() {
   )
 }
 
-export function WallStep() {
+interface Props {
+  /** Present once the wall is ready, so a Continue button can advance the wizard. */
+  onContinue?: () => void
+}
+
+export function WallStep({ onContinue }: Props) {
   const wall = useAppStore((s) => s.wall)
   const unit = useAppStore((s) => s.unit)
   const blobUrls = useAppStore((s) => s.blobUrls)
@@ -86,22 +92,18 @@ export function WallStep() {
     if (!ref) return null
     const value = axis === 'w' ? ref.widthCm : ref.heightCm
     return (
-      <input
-        type="number"
+      <NumberField
         min={0.5}
         step={unit === 'cm' ? 0.5 : 0.25}
         value={Math.round(cmToUnit(value, unit) * 100) / 100}
-        onChange={(e) => {
-          const v = parseFloat(e.target.value)
-          if (Number.isFinite(v) && v > 0) {
-            const cm = unitToCm(v, unit)
-            setReferenceSize({
-              w: axis === 'w' ? cm : ref.widthCm,
-              h: axis === 'h' ? cm : ref.heightCm,
-            })
-            clearTimeout(snapTimer.current)
-            snapTimer.current = setTimeout(snapReferenceRect, 400)
-          }
+        onCommit={(v) => {
+          const cm = unitToCm(v, unit)
+          setReferenceSize({
+            w: axis === 'w' ? cm : ref.widthCm,
+            h: axis === 'h' ? cm : ref.heightCm,
+          })
+          clearTimeout(snapTimer.current)
+          snapTimer.current = setTimeout(snapReferenceRect, 400)
         }}
       />
     )
@@ -192,15 +194,11 @@ export function WallStep() {
           {!isReference && (
             <label className="field">
               <span>Width of the selected area ({unit})</span>
-              <input
-                type="number"
+              <NumberField
                 min={1}
                 step={unit === 'cm' ? 1 : 0.5}
                 value={Math.round(cmToUnit(wall.realWidthCm, unit) * 10) / 10}
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value)
-                  if (Number.isFinite(v) && v > 0) setRealWidthCm(unitToCm(v, unit))
-                }}
+                onCommit={(v) => setRealWidthCm(unitToCm(v, unit))}
               />
             </label>
           )}
@@ -263,6 +261,11 @@ export function WallStep() {
             <div className="derived-value">{formatSize(realSize.w, realSize.h, unit)}</div>
           </div>
           <ImageDrop compact label="Replace wall photo" onFile={(f) => void setWallImage(f)} />
+          {onContinue && (
+            <button className="btn btn-primary" onClick={onContinue}>
+              Continue to frames →
+            </button>
+          )}
         </div>
       </div>
     </section>

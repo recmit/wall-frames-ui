@@ -159,8 +159,12 @@ export default function App() {
       </header>
 
       <main>
-        {step === 'wall' && <WallStep />}
-        {step === 'frames' && framesEnabled && <FramesStep />}
+        {step === 'wall' && (
+          <WallStep onContinue={framesEnabled ? () => setStep('frames') : undefined} />
+        )}
+        {step === 'frames' && framesEnabled && (
+          <FramesStep onContinue={arrangeEnabled ? () => setStep('arrange') : undefined} />
+        )}
         {step === 'arrange' && arrangeEnabled && <ArrangeStep />}
       </main>
     </div>

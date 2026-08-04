@@ -6,6 +6,7 @@ import type { FrameSpec, OpeningShape, Size } from '../../types'
 import { insetRect, rectPixelAspect, reshapeRectToAspect } from '../../utils/geometry'
 import { cmToUnit, formatSize, unitToCm } from '../../utils/units'
 import { ImageDrop } from '../common/ImageDrop'
+import { NumberField } from '../common/NumberField'
 import { RectOverlayEditor } from '../common/RectOverlayEditor'
 
 interface Props {
@@ -79,17 +80,13 @@ export function FrameEditor({ frame, onClose }: Props) {
   const mismatch = frame.detectedAspectPx ? Math.abs(targetAspect / frame.detectedAspectPx - 1) : 0
 
   const dimensionInput = (axis: keyof Size) => (
-    <input
-      type="number"
+    <NumberField
       min={1}
       step={unit === 'cm' ? 1 : 0.5}
       value={Math.round(cmToUnit(frame.outerCm[axis], unit) * 10) / 10}
-      onChange={(e) => {
-        const v = parseFloat(e.target.value)
-        if (Number.isFinite(v) && v > 0) {
-          setFrameDimensions(frame.id, { ...frame.outerCm, [axis]: unitToCm(v, unit) })
-          scheduleSnapAndRecomposite()
-        }
+      onCommit={(v) => {
+        setFrameDimensions(frame.id, { ...frame.outerCm, [axis]: unitToCm(v, unit) })
+        scheduleSnapAndRecomposite()
       }}
     />
   )
