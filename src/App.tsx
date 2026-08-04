@@ -1,10 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isFrameReady, useAppStore } from './state/store'
+import { PROJECT_FILE_EXT, projectFileName } from './state/projectFile'
 import { WallStep } from './components/wall/WallStep'
 import { FramesStep } from './components/frames/FramesStep'
 import { ArrangeStep } from './components/arrange/ArrangeStep'
 
 type Step = 'wall' | 'frames' | 'arrange'
+
+/** Hand a generated blob to the browser's downloads, Safari included. */
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.append(a)
+  a.click()
+  a.remove()
+  // Safari reads the URL asynchronously; revoking immediately can truncate it.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
 
 export default function App() {
   const hydrated = useAppStore((s) => s.hydrated)
@@ -14,11 +28,45 @@ export default function App() {
   const unit = useAppStore((s) => s.unit)
   const setUnit = useAppStore((s) => s.setUnit)
   const resetProject = useAppStore((s) => s.resetProject)
+  const exportProject = useAppStore((s) => s.exportProject)
+  const importProject = useAppStore((s) => s.importProject)
   const [step, setStep] = useState<Step>('wall')
+  const [busy, setBusy] = useState<'save' | 'open' | null>(null)
+  const openInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     void hydrate()
   }, [hydrate])
+
+  async function handleSave() {
+    setBusy('save')
+    try {
+      downloadBlob(await exportProject(), projectFileName())
+    } catch {
+      alert("Sorry — the project couldn't be saved to a file.")
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function handleOpen(file: File) {
+    const hasWork = wall !== null || frames.length > 0
+    if (hasWork && !confirm('Opening a project replaces what you have here. Continue?')) return
+    setBusy('open')
+    try {
+      const { missingImages } = await importProject(file)
+      setStep('wall')
+      if (missingImages > 0) {
+        alert(
+          `Project opened, but ${missingImages} image${missingImages === 1 ? '' : 's'} were missing from the file.`,
+        )
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "That file couldn't be opened.")
+    } finally {
+      setBusy(null)
+    }
+  }
 
   if (!hydrated) {
     return <div className="app-loading">Loading your project…</div>
@@ -69,6 +117,34 @@ export default function App() {
               in
             </button>
           </div>
+          <button
+            className="btn btn-small"
+            disabled={busy !== null}
+            title="Save this project to a file you can back up or send to someone"
+            onClick={() => void handleSave()}
+          >
+            {busy === 'save' ? 'Saving…' : 'Save to file'}
+          </button>
+          <button
+            className="btn btn-small"
+            disabled={busy !== null}
+            title="Open a project file saved from Wall Frames"
+            onClick={() => openInputRef.current?.click()}
+          >
+            {busy === 'open' ? 'Opening…' : 'Open file'}
+          </button>
+          <input
+            ref={openInputRef}
+            type="file"
+            accept={`${PROJECT_FILE_EXT},application/json`}
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              // Reset so picking the same file twice in a row still fires.
+              e.target.value = ''
+              if (file) void handleOpen(file)
+            }}
+          />
           <button
             className="btn btn-small btn-danger"
             onClick={() => {

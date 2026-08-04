@@ -16,6 +16,19 @@ Plan a gallery wall before you pick up a hammer.
 Everything runs in your browser — photos never leave your machine, and your project
 persists locally (IndexedDB) across reloads.
 
+## Using it
+
+Open the app, and that's it — there is nothing to install and no account to make.
+
+**Install it as an app (recommended).** In Safari, `File → Add to Dock`; in Chrome, the
+install icon in the address bar. Besides getting its own window and working offline, this
+is what keeps your project safe: Safari erases the storage of ordinary websites you
+haven't visited in 7 days, and installed apps are exempt.
+
+**Save to file.** The header's **Save to file** button writes the whole project — wall
+photo, frames, arrangement — to one `.wallframes` file. **Open file** loads it back, on
+this computer or any other. Use it as a backup, or to send a plan to someone else.
+
 ## Development
 
 ```bash
@@ -26,5 +39,10 @@ npm run build      # typecheck + production build
 ```
 
 Stack: Vite, React 19, TypeScript (strict), Zustand, idb-keyval. No backend.
+
+Pushing to `main` builds and publishes to GitHub Pages
+(`.github/workflows/deploy.yml`). A project site is served from a subpath, so the workflow
+builds with `BASE_PATH=/<repo>/`; any host that serves from the root needs no `BASE_PATH`
+at all.
 
 Agents/contributors: start with [AGENTS.md](AGENTS.md). Planned work: [ROADMAP.md](ROADMAP.md).

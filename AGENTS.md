@@ -28,6 +28,7 @@ src/
 ├── types.ts                  # Core model: WallState, FrameSpec, Placement, Unit
 ├── state/store.ts            # Zustand store + all actions (the only mutable state)
 ├── state/persist.ts          # IndexedDB: blob store + debounced JSON snapshot
+├── state/projectFile.ts      # .wallframes export/import (snapshot + base64 images)
 ├── utils/units.ts            # cm ↔ inch conversion/formatting
 ├── utils/geometry.ts         # rect math (clamp, overlap, inset, wall scale)
 ├── layout/arrange.ts         # seeded layouts: organic (force+compaction+alignment), rows, eyeline
@@ -70,6 +71,14 @@ src/
 - **Blobs live in IndexedDB, referenced by id.** `state/persist.ts` owns storage;
   `store.ts` keeps an in-memory blobId → object-URL map and garbage-collects unreferenced
   blobs. Never put blobs or object URLs in the persisted snapshot.
+- **One snapshot shape, two homes.** The same `Snapshot` is written to IndexedDB and
+  embedded in a `.wallframes` project file (with its blobs base64'd alongside). Both go
+  through `store.adoptSnapshot`, so a field added to `Snapshot` must default in the
+  `normalize*` helpers — never bump the version. Project files are user-supplied input:
+  `parseProjectFile` validates them and throws user-facing messages.
+- **The app is a deployable static site.** It ships a manifest + service worker
+  (`public/`), and `vite.config.ts` takes `base` from `BASE_PATH` for hosts that serve from
+  a subpath. Absolute URLs to public assets must go through `import.meta.env.BASE_URL`.
 - The wall photo is assumed to be shot straight-on (no perspective correction yet).
 
 ## Verification
@@ -98,6 +107,9 @@ preview) and walk the smoke flow:
    Shuffle several times per style, drag a frame (it must clamp to the area), and check
    the measurements table updates and matches the visual position.
 6. Reload the page — everything must restore from IndexedDB.
+7. "Save to file" → "Reset" → "Open file" on the downloaded `.wallframes` must restore the
+   same wall, frames and placements. Feeding a non-project file to "Open file" must show a
+   friendly message and leave the current project untouched.
 
 Test images can be generated with a small node script (solid-color PNGs with white padding
 exercise the auto-crop heuristic).

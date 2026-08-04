@@ -30,6 +30,16 @@ import {
   scheduleSaveSnapshot,
   type Snapshot,
 } from './persist'
+import {
+  decodeBlob,
+  encodeBlob,
+  missingBlobIds,
+  parseProjectFile,
+  PROJECT_FILE_FORMAT,
+  PROJECT_FILE_VERSION,
+  serializeProjectFile,
+  type EncodedBlob,
+} from './projectFile'
 
 export const DEFAULT_MIN_GAP_CM = 5
 
@@ -83,6 +93,10 @@ interface AppStore {
   arrangeMissing: () => void
   movePlacement: (frameId: string, p: Placement) => void
 
+  /** The whole project — snapshot plus images — as one downloadable file. */
+  exportProject: () => Promise<Blob>
+  /** Replace the current project with the contents of a saved project file. */
+  importProject: (file: Blob) => Promise<{ missingImages: number }>
   resetProject: () => Promise<void>
 }
 
@@ -157,6 +171,67 @@ export const useAppStore = create<AppStore>((set, get) => {
     if (changed) set({ blobUrls: urls })
   }
 
+  /**
+   * Make a stored snapshot the live project: pull its blobs out of IndexedDB,
+   * normalize fields added since it was written, and enforce the crop-aspect
+   * invariant. Shared by startup hydration and project-file import — the blobs
+   * must already be in IndexedDB before this runs.
+   */
+  async function adoptSnapshot(snap: Snapshot): Promise<void> {
+    const frames = snap.frames.map(normalizeFrame)
+    const blobUrls: Record<string, string> = {}
+    const ids = referencedBlobIds({ wall: snap.wall, frames })
+    await Promise.all(
+      [...ids].map(async (id) => {
+        const blob = await getBlob(id)
+        if (blob) blobUrls[id] = URL.createObjectURL(blob)
+      }),
+    )
+    // Backfill image sizes for frames saved before the field existed.
+    await Promise.all(
+      frames.map(async (f, i) => {
+        if (!f.frameImageSize && f.frameBlobId) {
+          const blob = await getBlob(f.frameBlobId)
+          if (blob) frames[i] = { ...f, frameImageSize: await imageSizeOf(blob) }
+        }
+      }),
+    )
+    set({
+      unit: snap.unit,
+      wall: normalizeWall(snap.wall),
+      frames,
+      placements: snap.placements,
+      seed: snap.seed,
+      style: snap.style ?? 'organic',
+      blobUrls,
+    })
+    // Enforce the crop-aspect invariant on frames from before the lock existed;
+    // recomposite the ones that actually change.
+    for (const f of get().frames) {
+      const snapped = snapCropToDimensions(f)
+      if (snapped !== f.crop) {
+        const drift = Math.abs(snapped.w - f.crop.w) + Math.abs(snapped.h - f.crop.h)
+        if (drift > 1e-4) {
+          get().updateFrame(f.id, { crop: snapped })
+          void get().recompositeFrame(f.id)
+        }
+      }
+    }
+  }
+
+  function currentSnapshot(): Snapshot {
+    const s = get()
+    return {
+      version: 1,
+      unit: s.unit,
+      wall: s.wall,
+      frames: s.frames,
+      placements: s.placements,
+      seed: s.seed,
+      style: s.style,
+    }
+  }
+
   function runArrange(seed: number, opts: { onlyMissing: boolean; style: ArrangeStyle }) {
     const s = get()
     if (!s.wall) return
@@ -197,47 +272,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     hydrate: async () => {
       try {
         const snap = await loadSnapshot()
-        if (snap) {
-          const frames = snap.frames.map(normalizeFrame)
-          const blobUrls: Record<string, string> = {}
-          const ids = referencedBlobIds({ wall: snap.wall, frames })
-          await Promise.all(
-            [...ids].map(async (id) => {
-              const blob = await getBlob(id)
-              if (blob) blobUrls[id] = URL.createObjectURL(blob)
-            }),
-          )
-          // Backfill image sizes for frames saved before the field existed.
-          await Promise.all(
-            frames.map(async (f, i) => {
-              if (!f.frameImageSize && f.frameBlobId) {
-                const blob = await getBlob(f.frameBlobId)
-                if (blob) frames[i] = { ...f, frameImageSize: await imageSizeOf(blob) }
-              }
-            }),
-          )
-          set({
-            unit: snap.unit,
-            wall: normalizeWall(snap.wall),
-            frames,
-            placements: snap.placements,
-            seed: snap.seed,
-            style: snap.style ?? 'organic',
-            blobUrls,
-          })
-          // Enforce the crop-aspect invariant on frames from before the lock
-          // existed; recomposite the ones that actually change.
-          for (const f of get().frames) {
-            const snapped = snapCropToDimensions(f)
-            if (snapped !== f.crop) {
-              const drift = Math.abs(snapped.w - f.crop.w) + Math.abs(snapped.h - f.crop.h)
-              if (drift > 1e-4) {
-                get().updateFrame(f.id, { crop: snapped })
-                void get().recompositeFrame(f.id)
-              }
-            }
-          }
-        }
+        if (snap) await adoptSnapshot(snap)
       } finally {
         set({ hydrated: true })
       }
@@ -449,6 +484,40 @@ export const useAppStore = create<AppStore>((set, get) => {
     arrangeMissing: () => runArrange(get().seed, { onlyMissing: true, style: 'organic' }),
 
     movePlacement: (frameId, p) => set((s) => ({ placements: { ...s.placements, [frameId]: p } })),
+
+    exportProject: async () => {
+      const snapshot = currentSnapshot()
+      const blobs: Record<string, EncodedBlob> = {}
+      await Promise.all(
+        [...referencedBlobIds(snapshot)].map(async (id) => {
+          const blob = await getBlob(id)
+          if (blob) blobs[id] = await encodeBlob(blob)
+        }),
+      )
+      const json = serializeProjectFile({
+        format: PROJECT_FILE_FORMAT,
+        version: PROJECT_FILE_VERSION,
+        savedAt: new Date().toISOString(),
+        snapshot,
+        blobs,
+      })
+      return new Blob([json], { type: 'application/json' })
+    },
+
+    importProject: async (file) => {
+      const parsed = parseProjectFile(await file.text())
+      const missing = missingBlobIds(parsed)
+      // Everything below this point mutates storage, so parsing and validation
+      // happen first: a bad file leaves the current project untouched.
+      for (const url of Object.values(get().blobUrls)) URL.revokeObjectURL(url)
+      set({ blobUrls: {} })
+      await clearAll()
+      await Promise.all(
+        Object.entries(parsed.blobs).map(([id, encoded]) => putBlob(id, decodeBlob(encoded))),
+      )
+      await adoptSnapshot(parsed.snapshot)
+      return { missingImages: missing.length }
+    },
 
     resetProject: async () => {
       for (const url of Object.values(get().blobUrls)) URL.revokeObjectURL(url)
