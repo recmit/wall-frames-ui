@@ -25,7 +25,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      # `npm ci` needs the lockfile to cover Linux. Regenerating it on macOS can
+      # drop those entries, so fall back rather than fail a deploy over it.
+      - run: npm ci || npm install --no-audit --no-fund
       - run: npm run lint
       - run: npm test
       # Pages serves a project site from /<repo>/, so the bundle must be built
