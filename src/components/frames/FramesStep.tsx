@@ -3,12 +3,7 @@ import { isFrameReady, useAppStore } from '../../state/store'
 import { formatSize } from '../../utils/units'
 import { FrameEditor } from './FrameEditor'
 
-interface Props {
-  /** Present once at least one frame is ready, so a Continue button can advance the wizard. */
-  onContinue?: () => void
-}
-
-export function FramesStep({ onContinue }: Props) {
+export function FramesStep() {
   const frames = useAppStore((s) => s.frames)
   const unit = useAppStore((s) => s.unit)
   const blobUrls = useAppStore((s) => s.blobUrls)
@@ -60,12 +55,6 @@ export function FramesStep({ onContinue }: Props) {
           + Add frame
         </button>
       </div>
-
-      {onContinue && (
-        <button className="btn btn-primary" onClick={onContinue}>
-          Continue to arrange →
-        </button>
-      )}
 
       {editing && <FrameEditor frame={editing} onClose={() => setEditingId(null)} />}
     </section>

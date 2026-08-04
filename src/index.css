@@ -56,6 +56,17 @@ body {
   letter-spacing: -0.02em;
 }
 
+.step-nav-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 16px;
+  margin-bottom: 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
 .steps-nav {
   display: flex;
   gap: 6px;
@@ -151,6 +162,12 @@ body {
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.btn-round {
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-weight: 600;
 }
 
 .muted {
@@ -442,6 +459,16 @@ body {
   align-items: center;
   gap: 16px;
   margin-bottom: 16px;
+}
+
+.help-modal {
+  max-width: 520px;
+}
+
+.help-modal p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .frame-name-input {

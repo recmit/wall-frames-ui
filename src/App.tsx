@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isFrameReady, useAppStore } from './state/store'
 import { PROJECT_FILE_EXT, projectFileName } from './state/projectFile'
+import { OnboardingInfo } from './components/common/OnboardingInfo'
 import { WallStep } from './components/wall/WallStep'
 import { FramesStep } from './components/frames/FramesStep'
 import { ArrangeStep } from './components/arrange/ArrangeStep'
@@ -32,6 +33,7 @@ export default function App() {
   const importProject = useAppStore((s) => s.importProject)
   const [step, setStep] = useState<Step>('wall')
   const [busy, setBusy] = useState<'save' | 'open' | null>(null)
+  const [showHelp, setShowHelp] = useState(false)
   const openInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -90,6 +92,10 @@ export default function App() {
       hint: 'Add at least one frame with a photo first',
     },
   ]
+
+  const stepIndex = steps.findIndex((s) => s.id === step)
+  const prevStep = stepIndex > 0 ? steps[stepIndex - 1] : null
+  const nextStep = stepIndex < steps.length - 1 ? steps[stepIndex + 1] : null
 
   return (
     <div className="app">
@@ -155,18 +161,53 @@ export default function App() {
           >
             Reset
           </button>
+          <button
+            className="btn btn-small btn-round"
+            title="What is this app, and how do I install it?"
+            onClick={() => setShowHelp(true)}
+          >
+            ?
+          </button>
         </div>
       </header>
 
+      <div className="step-nav-bar">
+        <button
+          className="btn btn-small"
+          disabled={!prevStep}
+          onClick={() => prevStep && setStep(prevStep.id)}
+        >
+          ← Back
+        </button>
+        <button
+          className="btn btn-small btn-primary"
+          disabled={!nextStep || !nextStep.enabled}
+          title={nextStep && !nextStep.enabled ? nextStep.hint : undefined}
+          onClick={() => nextStep?.enabled && setStep(nextStep.id)}
+        >
+          {nextStep ? `Next: ${nextStep.label} →` : 'Done'}
+        </button>
+      </div>
+
       <main>
-        {step === 'wall' && (
-          <WallStep onContinue={framesEnabled ? () => setStep('frames') : undefined} />
-        )}
-        {step === 'frames' && framesEnabled && (
-          <FramesStep onContinue={arrangeEnabled ? () => setStep('arrange') : undefined} />
-        )}
+        {step === 'wall' && <WallStep />}
+        {step === 'frames' && framesEnabled && <FramesStep />}
         {step === 'arrange' && arrangeEnabled && <ArrangeStep />}
       </main>
+
+      {showHelp && (
+        <div className="modal-backdrop" onClick={() => setShowHelp(false)}>
+          <div className="modal help-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>About Wall Frames</h2>
+              <button className="btn" onClick={() => setShowHelp(false)}>
+                Close
+              </button>
+            </div>
+            <OnboardingInfo />
+          </div>
+        </div>
+      )}
     </div>
   )
 }

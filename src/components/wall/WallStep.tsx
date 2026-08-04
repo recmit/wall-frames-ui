@@ -5,6 +5,7 @@ import { REFERENCE_PRESETS } from '../../utils/referenceObjects'
 import { cmToUnit, formatLength, formatSize, unitToCm } from '../../utils/units'
 import { ImageDrop } from '../common/ImageDrop'
 import { NumberField } from '../common/NumberField'
+import { OnboardingInfo } from '../common/OnboardingInfo'
 import { RectOverlayEditor } from '../common/RectOverlayEditor'
 
 /** Above this relative scale error the object is too small in the photo to trust. */
@@ -19,16 +20,7 @@ function OnboardingNote() {
   if (dismissed) return null
   return (
     <div className="onboarding-note">
-      <p>
-        Upload a photo of your wall, add your frames with their real dimensions, then arrange them
-        at true scale before you drill a single hole. Everything stays on this device — nothing is
-        ever uploaded anywhere.
-      </p>
-      <p>
-        Planning your own wall? Install this as an app so your project doesn't get cleared — in
-        Safari: <strong>File menu → Add to Dock</strong>. In Chrome: click the install icon at the
-        right of the address bar. On iPhone/iPad: share icon → <strong>Add to Home Screen</strong>.
-      </p>
+      <OnboardingInfo />
       <button
         className="btn btn-small"
         onClick={() => {
@@ -42,12 +34,7 @@ function OnboardingNote() {
   )
 }
 
-interface Props {
-  /** Present once the wall is ready, so a Continue button can advance the wizard. */
-  onContinue?: () => void
-}
-
-export function WallStep({ onContinue }: Props) {
+export function WallStep() {
   const wall = useAppStore((s) => s.wall)
   const unit = useAppStore((s) => s.unit)
   const blobUrls = useAppStore((s) => s.blobUrls)
@@ -261,11 +248,6 @@ export function WallStep({ onContinue }: Props) {
             <div className="derived-value">{formatSize(realSize.w, realSize.h, unit)}</div>
           </div>
           <ImageDrop compact label="Replace wall photo" onFile={(f) => void setWallImage(f)} />
-          {onContinue && (
-            <button className="btn btn-primary" onClick={onContinue}>
-              Continue to frames →
-            </button>
-          )}
         </div>
       </div>
     </section>
