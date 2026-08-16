@@ -1,6 +1,27 @@
-import type { OpeningShape, Rect } from '../types'
+import type { OpeningShape, Rect, Rotation } from '../types'
 
 const MAX_COMPOSITE_DIM = 1200
+
+/** Anything canvas can draw from and measure — a bitmap or an offscreen canvas. */
+type DrawSource = CanvasImageSource & { width: number; height: number }
+
+/**
+ * Copy a source onto a fresh canvas turned `rotation` degrees clockwise
+ * (dimensions swap on quarter turns). Returns the source untouched at 0°.
+ */
+function rotated(src: DrawSource, rotation: Rotation): DrawSource {
+  if (rotation === 0) return src
+  const quarter = rotation % 180 !== 0
+  const canvas = document.createElement('canvas')
+  canvas.width = quarter ? src.height : src.width
+  canvas.height = quarter ? src.width : src.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return src
+  ctx.translate(canvas.width / 2, canvas.height / 2)
+  ctx.rotate((rotation * Math.PI) / 180)
+  ctx.drawImage(src, -src.width / 2, -src.height / 2)
+  return canvas
+}
 
 /** Trace the opening outline (used as a clip path for the photo). */
 function traceOpening(
@@ -41,6 +62,10 @@ function traceOpening(
  * user's photo drawn on top of the `opening` region using object-fit: cover cropping
  * (covering whatever placeholder/mat the product image contains), clipped to the
  * opening's shape. `crop` and `opening` are fractions of the ORIGINAL frame image.
+ *
+ * `photoRotation` turns the inner photo before it is fitted into the opening;
+ * `rotation` turns the finished composite, so a portrait product shot can hang
+ * landscape (its `outerCm` is swapped to match — see `FrameSpec`).
  */
 export async function composeFrame(
   frameBlob: Blob,
@@ -48,6 +73,8 @@ export async function composeFrame(
   crop: Rect,
   opening: Rect,
   shape: OpeningShape = 'rect',
+  rotation: Rotation = 0,
+  photoRotation: Rotation = 0,
 ): Promise<Blob> {
   const frame = await createImageBitmap(frameBlob)
   try {
@@ -69,8 +96,9 @@ export async function composeFrame(
     ctx.drawImage(frame, srcX, srcY, srcW, srcH, 0, 0, outW, outH)
 
     if (photoBlob) {
-      const photo = await createImageBitmap(photoBlob)
+      const bitmap = await createImageBitmap(photoBlob)
       try {
+        const photo = rotated(bitmap, photoRotation)
         // Opening in output coords (original-image fractions → crop-relative → output px).
         const ox = ((opening.x * frame.width - srcX) / srcW) * outW
         const oy = ((opening.y * frame.height - srcY) / srcH) * outH
@@ -91,11 +119,12 @@ export async function composeFrame(
           ctx.restore()
         }
       } finally {
-        photo.close()
+        bitmap.close()
       }
     }
 
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+    const out = rotated(canvas, rotation) as HTMLCanvasElement
+    const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('canvas.toBlob failed')
     return blob
   } finally {

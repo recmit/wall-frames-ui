@@ -4,6 +4,7 @@ import type {
   OpeningShape,
   Placement,
   Rect,
+  Rotation,
   ScaleMode,
   Size,
   Unit,
@@ -12,11 +13,15 @@ import type {
 import { arrange, type ArrangeStyle } from '../layout/arrange'
 import { composeFrame } from '../compositing/composeFrame'
 import { detectFromBlob } from '../extraction/detect'
+import { buildSampleAssets } from '../sample/sampleProject'
+import { DEFAULT_WALL_RECT, detectWallAreaFromBlob } from '../extraction/detectWallArea'
 import {
   clampFractionRect,
+  cropTargetAspect,
   insetRect,
   rectPixelAspect,
   reshapeRectToAspect,
+  turnRotation,
   wallRealSizeCm,
 } from '../utils/geometry'
 import { referencePreset } from '../utils/referenceObjects'
@@ -50,7 +55,6 @@ interface AppStore {
   frames: FrameSpec[]
   placements: Record<string, Placement>
   seed: number
-  fits: boolean
   style: ArrangeStyle
   /** blobId → object URL for anything renderable this session. */
   blobUrls: Record<string, string>
@@ -62,6 +66,11 @@ interface AppStore {
 
   setWallImage: (file: Blob) => Promise<void>
   setWallRect: (rect: Rect) => void
+  /**
+   * Re-run the wall-area heuristic on the current photo. Resolves false when it
+   * finds nothing convincing, leaving the user's rect alone (the UI says so).
+   */
+  suggestWallRect: () => Promise<boolean>
   setRealWidthCm: (cm: number) => void
   setScaleMode: (mode: ScaleMode) => void
   setReferencePreset: (presetId: string) => void
@@ -84,6 +93,14 @@ interface AppStore {
    */
   snapFrameCrop: (id: string) => void
   setOpeningShape: (id: string, shape: OpeningShape) => Promise<void>
+  /**
+   * Hang the frame a quarter turn round: the product image is rotated at render
+   * time and `outerCm` swaps, so the wall sees the real landscape/portrait size.
+   * The crop needs no reshaping — both sides of its invariant flip together.
+   */
+  rotateFrame: (id: string) => Promise<void>
+  /** Rotate the photo inside the opening a quarter turn. */
+  rotateFramePhoto: (id: string) => Promise<void>
   recompositeFrame: (id: string) => Promise<void>
   duplicateFrame: (id: string) => void
   removeFrame: (id: string) => void
@@ -97,6 +114,11 @@ interface AppStore {
   exportProject: () => Promise<Blob>
   /** Replace the current project with the contents of a saved project file. */
   importProject: (file: Blob) => Promise<{ missingImages: number }>
+  /**
+   * Replace the project with the built-in example wall (images drawn on the fly
+   * in `sample/`, so nothing binary ships with the app).
+   */
+  loadSampleProject: () => Promise<void>
   resetProject: () => Promise<void>
 }
 
@@ -111,6 +133,26 @@ async function imageSizeOf(blob: Blob): Promise<Size> {
   return size
 }
 
+/** Placeholder size a frame starts with, until the user types real dimensions. */
+const DEFAULT_OUTER_CM: Size = { w: 30, h: 40 }
+
+function isDefaultSize(size: Size): boolean {
+  return size.w === DEFAULT_OUTER_CM.w && size.h === DEFAULT_OUTER_CM.h
+}
+
+/**
+ * A placeholder size with the given pixel aspect, keeping the default's longer
+ * side. `rotation` is how the frame will hang, so the result is the size AS HUNG.
+ */
+function sizeForAspect(aspectPx: number, rotation: Rotation = 0): Size {
+  const long = Math.max(DEFAULT_OUTER_CM.w, DEFAULT_OUTER_CM.h)
+  const shot =
+    aspectPx >= 1
+      ? { w: long, h: Math.round(long / aspectPx) }
+      : { w: Math.round(long * aspectPx), h: long }
+  return rotation % 180 === 0 ? shot : { w: shot.h, h: shot.w }
+}
+
 /** A frame is ready to hang once it has an image and a rendered composite. */
 export function isFrameReady(f: FrameSpec): boolean {
   return f.frameBlobId !== null && f.compositeBlobId !== null
@@ -119,7 +161,7 @@ export function isFrameReady(f: FrameSpec): boolean {
 /** Crop aspect must follow the typed dimensions (see FrameSpec invariant). */
 function snapCropToDimensions(f: FrameSpec): Rect {
   if (!f.frameImageSize) return f.crop
-  return reshapeRectToAspect(f.crop, f.outerCm.w / f.outerCm.h, f.frameImageSize)
+  return reshapeRectToAspect(f.crop, cropTargetAspect(f.outerCm, f.rotation), f.frameImageSize)
 }
 
 /** Fill in fields added after a snapshot was written. */
@@ -129,6 +171,8 @@ function normalizeFrame(f: FrameSpec): FrameSpec {
     frameImageSize: f.frameImageSize ?? null,
     openingShape: f.openingShape ?? 'rect',
     detectedAspectPx: f.detectedAspectPx ?? null,
+    rotation: f.rotation ?? 0,
+    photoRotation: f.photoRotation ?? 0,
   }
 }
 
@@ -252,7 +296,6 @@ export const useAppStore = create<AppStore>((set, get) => {
     )
     set((state) => ({
       seed,
-      fits: result.fits,
       placements: { ...state.placements, ...result.placements },
     }))
   }
@@ -264,7 +307,6 @@ export const useAppStore = create<AppStore>((set, get) => {
     frames: [],
     placements: {},
     seed: 1,
-    fits: true,
     style: 'organic',
     blobUrls: {},
     minGapCm: DEFAULT_MIN_GAP_CM,
@@ -284,11 +326,14 @@ export const useAppStore = create<AppStore>((set, get) => {
     setWallImage: async (file) => {
       const [imageBlobId, imageSize] = await Promise.all([saveBlob(file), imageSizeOf(file)])
       const prev = get().wall
+      // Only suggest an area for a first upload — on "replace photo" the user's
+      // own rect is the more informed answer, and "Suggest area" can re-run it.
+      const suggested = prev ? null : (await detectWallAreaFromBlob(file)).rect
       set({
         wall: {
           imageBlobId,
           imageSize,
-          rect: prev?.rect ?? { x: 0.15, y: 0.15, w: 0.7, h: 0.55 },
+          rect: prev?.rect ?? suggested ?? DEFAULT_WALL_RECT,
           realWidthCm: prev?.realWidthCm ?? 200,
           scaleMode: prev?.scaleMode ?? 'measured',
           reference: prev?.reference ?? null,
@@ -298,6 +343,16 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     setWallRect: (rect) => set((s) => (s.wall ? { wall: { ...s.wall, rect } } : {})),
+
+    suggestWallRect: async () => {
+      const wall = get().wall
+      if (!wall) return false
+      const blob = await getBlob(wall.imageBlobId)
+      if (!blob) return false
+      const { rect, detected } = await detectWallAreaFromBlob(blob)
+      if (detected) get().setWallRect(rect)
+      return detected
+    },
 
     setRealWidthCm: (cm) => set((s) => (s.wall ? { wall: { ...s.wall, realWidthCm: cm } } : {})),
 
@@ -380,10 +435,12 @@ export const useAppStore = create<AppStore>((set, get) => {
         frameBlobId: null,
         photoBlobId: null,
         frameImageSize: null,
-        outerCm: { w: 30, h: 40 },
+        outerCm: { ...DEFAULT_OUTER_CM },
         crop,
         opening: insetRect(crop, 0.125),
         openingShape: 'rect',
+        rotation: 0,
+        photoRotation: 0,
         detectedAspectPx: null,
         compositeBlobId: null,
       }
@@ -401,14 +458,29 @@ export const useAppStore = create<AppStore>((set, get) => {
       const detection = await detectFromBlob(file)
       const f = get().frames.find((x) => x.id === id)
       if (!f) return
-      const targetAspect = f.outerCm.w / f.outerCm.h
-      const crop = reshapeRectToAspect(detection.crop, targetAspect, imageSize)
+      const detectedAspectPx = detection.detected
+        ? rectPixelAspect(detection.crop, imageSize)
+        : null
+      // The typed dimensions are ground truth — EXCEPT before the user has typed any,
+      // when forcing the detected outline into the default 30×40 portrait box would
+      // squash a landscape frame and make detection look broken. On an untouched
+      // frame the detected shape wins instead, keeping the default's longer side.
+      const outerCm =
+        detectedAspectPx && isDefaultSize(f.outerCm)
+          ? sizeForAspect(detectedAspectPx, f.rotation)
+          : f.outerCm
+      const crop = reshapeRectToAspect(
+        detection.crop,
+        cropTargetAspect(outerCm, f.rotation),
+        imageSize,
+      )
       get().updateFrame(id, {
         frameBlobId: blobId,
         frameImageSize: imageSize,
+        outerCm,
         crop,
         opening: insetRect(crop, 0.125),
-        detectedAspectPx: detection.detected ? rectPixelAspect(detection.crop, imageSize) : null,
+        detectedAspectPx,
       })
       await get().recompositeFrame(id)
       gcBlobs()
@@ -434,6 +506,23 @@ export const useAppStore = create<AppStore>((set, get) => {
       await get().recompositeFrame(id)
     },
 
+    rotateFrame: async (id) => {
+      const f = get().frames.find((x) => x.id === id)
+      if (!f) return
+      get().updateFrame(id, {
+        rotation: turnRotation(f.rotation),
+        outerCm: { w: f.outerCm.h, h: f.outerCm.w },
+      })
+      await get().recompositeFrame(id)
+    },
+
+    rotateFramePhoto: async (id) => {
+      const f = get().frames.find((x) => x.id === id)
+      if (!f) return
+      get().updateFrame(id, { photoRotation: turnRotation(f.photoRotation) })
+      await get().recompositeFrame(id)
+    },
+
     recompositeFrame: async (id) => {
       const f = get().frames.find((x) => x.id === id)
       if (!f?.frameBlobId) return
@@ -446,6 +535,8 @@ export const useAppStore = create<AppStore>((set, get) => {
         f.crop,
         f.opening,
         f.openingShape,
+        f.rotation,
+        f.photoRotation,
       )
       const compositeBlobId = await saveBlob(composite)
       get().updateFrame(id, { compositeBlobId })
@@ -519,6 +610,34 @@ export const useAppStore = create<AppStore>((set, get) => {
       return { missingImages: missing.length }
     },
 
+    loadSampleProject: async () => {
+      const assets = await buildSampleAssets()
+      // Same teardown as a reset: the sample replaces the project wholesale.
+      for (const url of Object.values(get().blobUrls)) URL.revokeObjectURL(url)
+      await clearAll()
+      set({ wall: null, frames: [], placements: {}, blobUrls: {}, seed: 1, style: 'organic' })
+
+      const wallBlobId = await saveBlob(assets.wall.blob)
+      set({ wall: { ...assets.wall.state, imageBlobId: wallBlobId } })
+
+      for (const f of assets.frames) {
+        const [frameBlobId, photoBlobId] = await Promise.all([
+          saveBlob(f.frameBlob),
+          f.photoBlob ? saveBlob(f.photoBlob) : Promise.resolve(null),
+        ])
+        const frame: FrameSpec = {
+          ...f.spec,
+          id: newId(),
+          frameBlobId,
+          photoBlobId,
+          compositeBlobId: null,
+        }
+        set((s) => ({ frames: [...s.frames, frame] }))
+        await get().recompositeFrame(frame.id)
+      }
+      runArrange(get().seed, { onlyMissing: false, style: 'organic' })
+    },
+
     resetProject: async () => {
       for (const url of Object.values(get().blobUrls)) URL.revokeObjectURL(url)
       await clearAll()
@@ -527,7 +646,6 @@ export const useAppStore = create<AppStore>((set, get) => {
         frames: [],
         placements: {},
         seed: 1,
-        fits: true,
         style: 'organic',
         blobUrls: {},
         unit: get().unit,

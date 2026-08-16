@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ArrangeStyle } from '../../layout/arrange'
+import { layoutProblems, type ArrangeStyle } from '../../layout/arrange'
 import { isFrameReady, useAppStore } from '../../state/store'
 import { wallRealSizeCm } from '../../utils/geometry'
 import { cmToUnit, formatLength, unitToCm } from '../../utils/units'
@@ -17,7 +17,6 @@ export function ArrangeStep() {
   const frames = useAppStore((s) => s.frames)
   const placements = useAppStore((s) => s.placements)
   const blobUrls = useAppStore((s) => s.blobUrls)
-  const fits = useAppStore((s) => s.fits)
   const unit = useAppStore((s) => s.unit)
   const minGapCm = useAppStore((s) => s.minGapCm)
   const setMinGap = useAppStore((s) => s.setMinGap)
@@ -32,6 +31,18 @@ export function ArrangeStep() {
 
   const ready = frames.filter(isFrameReady)
   const hasUnplaced = ready.some((f) => !placements[f.id])
+
+  // Judge the layout that is actually on screen. The solver's own `fits` verdict
+  // goes stale as soon as anything moves — including on project import, where it
+  // used to warn about an arrangement that was plainly fine.
+  const wallSizeCm = wall ? wallRealSizeCm(wall) : { w: 0, h: 0 }
+  const problems = layoutProblems(
+    ready
+      .filter((f) => placements[f.id])
+      .map((f) => ({ id: f.id, w: f.outerCm.w, h: f.outerCm.h, ...placements[f.id] })),
+    wallSizeCm.w,
+    wallSizeCm.h,
+  )
 
   // Place any frames that don't have a position yet (existing ones stay put).
   useEffect(() => {
@@ -49,7 +60,6 @@ export function ArrangeStep() {
 
   if (!wall) return null
   const wallUrl = blobUrls[wall.imageBlobId]
-  const wallSize = wallRealSizeCm(wall)
 
   // Displayed image dimensions (image rendered at 100% container width).
   const imgW = displayW
@@ -60,7 +70,7 @@ export function ArrangeStep() {
     width: wall.rect.w * imgW,
     height: wall.rect.h * imgH,
   }
-  const scale = wallSize.w > 0 ? rectPx.width / wallSize.w : 0
+  const scale = wallSizeCm.w > 0 ? rectPx.width / wallSizeCm.w : 0
 
   return (
     <section className="step-panel">
@@ -98,10 +108,11 @@ export function ArrangeStep() {
         fine-tune. Switching style re-arranges everything.
       </p>
 
-      {!fits && (
+      {(problems.overlapping > 0 || problems.outside > 0) && (
         <div className="banner-warn">
-          These frames don't comfortably fit the selected area with the current spacing — expect
-          overlaps. Try a bigger area, fewer/smaller frames, or less spacing.
+          {problems.overlapping > 0 && 'Some of these frames overlap each other. '}
+          {problems.outside > 0 && 'Some frames stick out of the selected area. '}
+          Try a bigger area, fewer/smaller frames, less spacing, or drag them apart yourself.
         </div>
       )}
 
@@ -120,7 +131,7 @@ export function ArrangeStep() {
                   placement={p}
                   url={url}
                   scale={scale}
-                  wallSizeCm={wallSize}
+                  wallSizeCm={wallSizeCm}
                   onMove={(np) => movePlacement(f.id, np)}
                 />
               )

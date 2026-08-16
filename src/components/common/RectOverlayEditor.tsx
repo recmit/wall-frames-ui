@@ -209,11 +209,15 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
           setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
         }
       />
-      {/* Render the active rect last so it's on top for both painting and hit-testing —
-          otherwise a smaller/later rect (e.g. the opening nested inside the frame edge)
-          would always steal clicks meant for whichever rect the user has selected. */}
-      {[...rects.filter((r) => r.id !== activeId), ...rects.filter((r) => r.id === activeId)].map(
-        (r) => {
+      {/* Smallest rect last, i.e. on top, regardless of which is active: a nested rect
+          (the opening inside the frame edge, the reference object inside the hanging
+          area) would otherwise be completely covered by the active outer one and become
+          impossible to click — you'd have to shrink the outer rect just to reach it.
+          The outer rect stays movable from anywhere the inner one doesn't cover, and its
+          resize handles sit on its own border, which the inner rect never overlaps. */}
+      {[...rects]
+        .sort((a, b) => b.rect.w * b.rect.h - a.rect.w * a.rect.h)
+        .map((r) => {
           const isActive = r.id === activeId
           return (
             <div
@@ -250,8 +254,7 @@ export function RectOverlayEditor({ src, rects, activeId, onChange, onActivate, 
                 ))}
             </div>
           )
-        },
-      )}
+        })}
     </div>
   )
 }

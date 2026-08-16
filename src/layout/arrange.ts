@@ -27,6 +27,53 @@ export interface ArrangeResult {
   fits: boolean
 }
 
+/** A frame as actually positioned: `x`/`y` are its CENTER in cm (see `Placement`). */
+export interface PlacedItem extends ArrangeItem {
+  x: number
+  y: number
+}
+
+/** What is wrong with a layout as it currently stands. Empty counts ⇒ nothing wrong. */
+export interface LayoutProblems {
+  /** Pairs of frames whose bounding boxes actually intersect. */
+  overlapping: number
+  /** Frames sticking out of the hanging area. */
+  outside: number
+}
+
+/**
+ * Inspect real placements rather than trusting the solver's verdict. The solver
+ * reports whether IT could find a layout; that answer goes stale the moment the
+ * user drags a frame, adds one, or reloads a saved project — so the UI asks this
+ * instead. Overlap is tested at zero gap: sitting closer than the preferred
+ * spacing is a choice, touching frames is a problem.
+ */
+export function layoutProblems(
+  items: PlacedItem[],
+  wallW: number,
+  wallH: number,
+  tolerance = 0.1,
+): LayoutProblems {
+  let overlapping = 0
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i]
+      const b = items[j]
+      const dx = Math.abs(b.x - a.x) - (a.w + b.w) / 2
+      const dy = Math.abs(b.y - a.y) - (a.h + b.h) / 2
+      if (dx < -tolerance && dy < -tolerance) overlapping++
+    }
+  }
+  const outside = items.filter(
+    (f) =>
+      f.x - f.w / 2 < -tolerance ||
+      f.y - f.h / 2 < -tolerance ||
+      f.x + f.w / 2 > wallW + tolerance ||
+      f.y + f.h / 2 > wallH + tolerance,
+  ).length
+  return { overlapping, outside }
+}
+
 /** Deterministic PRNG — same seed always produces the same arrangement. */
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0

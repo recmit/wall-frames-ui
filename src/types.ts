@@ -16,6 +16,9 @@ export type Unit = 'cm' | 'in'
 /** Shape of the mat opening a photo shows through. */
 export type OpeningShape = 'rect' | 'rounded' | 'oval' | 'arch'
 
+/** Clockwise quarter turns applied to an image at render time. */
+export type Rotation = 0 | 90 | 180 | 270
+
 /** How the photo's pixel↔cm scale is established. */
 export type ScaleMode = 'measured' | 'reference'
 
@@ -53,9 +56,11 @@ export interface WallState {
  * product image (auto-detected, user-adjustable) — `outerCm` maps to this region.
  * `opening` marks where the photo goes. Both are fractions of the ORIGINAL image.
  *
- * Invariant: `crop`'s pixel aspect ratio always matches `outerCm.w / outerCm.h`
- * (the typed dimensions are ground truth; the crop reshapes to follow them),
- * so the composite is never distorted when rendered at real size.
+ * Invariant: `crop`'s pixel aspect ratio always matches the frame's typed size AS
+ * PHOTOGRAPHED — `outerCm.w / outerCm.h` normally, flipped when `rotation` is a
+ * quarter turn (see `cropTargetAspect`). The typed dimensions are ground truth;
+ * the crop reshapes to follow them, so the composite is never distorted when
+ * rendered at real size.
  */
 export interface FrameSpec {
   id: string
@@ -64,10 +69,19 @@ export interface FrameSpec {
   photoBlobId: string | null
   /** Natural pixel size of the frame product image, needed for aspect math. */
   frameImageSize: Size | null
+  /** The frame's real size AS HUNG — already swapped when `rotation` is 90/270. */
   outerCm: Size
   crop: Rect
   opening: Rect
   openingShape: OpeningShape
+  /**
+   * Quarter turns to apply to the product image so the frame hangs the way the
+   * user wants (a portrait product shot hung landscape). `crop`/`opening` stay
+   * in ORIGINAL image space; rotation is applied last, in `composeFrame`.
+   */
+  rotation: Rotation
+  /** Quarter turns applied to the inner photo, in original image space. */
+  photoRotation: Rotation
   /**
    * Pixel aspect (w/h) of the auto-detected frame outline, kept raw so the UI
    * can warn when it disagrees with the typed dimensions. Null when detection

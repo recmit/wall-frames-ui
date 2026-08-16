@@ -1,4 +1,4 @@
-import type { Rect, Size, WallState } from '../types'
+import type { Rect, Rotation, Size, WallState } from '../types'
 
 export function clamp(v: number, lo: number, hi: number): number {
   if (hi < lo) return (lo + hi) / 2
@@ -44,6 +44,20 @@ export function centerRectsOverlap(a: CenterRect, b: CenterRect, gap = 0): boole
 export function rectPixelAspect(rect: Rect, img: Size): number {
   const h = rect.h * img.h
   return h > 0 ? (rect.w * img.w) / h : 0
+}
+
+/**
+ * The aspect (w/h) the crop must have IN THE PRODUCT IMAGE for a frame of size
+ * `outerCm` hung at `rotation`. A quarter turn swaps the axes: a 30×40 frame hung
+ * sideways is 40×30 on the wall but still a 30:40 region of the photo.
+ */
+export function cropTargetAspect(outerCm: Size, rotation: Rotation = 0): number {
+  return rotation % 180 === 0 ? outerCm.w / outerCm.h : outerCm.h / outerCm.w
+}
+
+/** Add a quarter turn (clockwise), staying inside 0/90/180/270. */
+export function turnRotation(rotation: Rotation, quarters = 1): Rotation {
+  return (((rotation / 90 + quarters) % 4) * 90) as Rotation
 }
 
 /**

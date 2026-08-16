@@ -48,7 +48,12 @@ export function WallStep() {
   const setReferenceRect = useAppStore((s) => s.setReferenceRect)
   const rotateReference = useAppStore((s) => s.rotateReference)
 
+  const suggestWallRect = useAppStore((s) => s.suggestWallRect)
+  const loadSampleProject = useAppStore((s) => s.loadSampleProject)
+
   const [activeRect, setActiveRect] = useState<'area' | 'ref'>('area')
+  const [suggestFailed, setSuggestFailed] = useState(false)
+  const [loadingSample, setLoadingSample] = useState(false)
   const snapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(snapTimer.current), [])
 
@@ -65,6 +70,20 @@ export function WallStep() {
           hint="JPG/PNG — a straight-on shot gives accurate measurements"
           onFile={(f) => void setWallImage(f)}
         />
+        <p className="muted small">
+          Just looking around?{' '}
+          <button
+            className="btn btn-small"
+            disabled={loadingSample}
+            onClick={() => {
+              setLoadingSample(true)
+              void loadSampleProject().finally(() => setLoadingSample(false))
+            }}
+          >
+            {loadingSample ? 'Building the example…' : 'Load an example wall'}
+          </button>{' '}
+          — a furnished wall with six frames, ready to arrange. "Reset" clears it again.
+        </p>
       </section>
     )
   }
@@ -127,21 +146,39 @@ export function WallStep() {
       </p>
       <div className="wall-layout">
         <div className="wall-image">
-          {isReference && (
-            <div className="rect-toggle" style={{ marginBottom: 8 }}>
-              <button
-                className={`chip ${activeRect === 'area' ? 'chip-active' : ''}`}
-                onClick={() => setActiveRect('area')}
-              >
-                Hanging area
-              </button>
-              <button
-                className={`chip ${activeRect === 'ref' ? 'chip-active' : ''}`}
-                onClick={() => setActiveRect('ref')}
-              >
-                Reference object
-              </button>
-            </div>
+          <div className="rect-toggle" style={{ marginBottom: 8 }}>
+            {isReference && (
+              <>
+                <span className="muted small">Editing:</span>
+                <button
+                  className={`chip ${activeRect === 'area' ? 'chip-active' : ''}`}
+                  onClick={() => setActiveRect('area')}
+                >
+                  Hanging area
+                </button>
+                <button
+                  className={`chip ${activeRect === 'ref' ? 'chip-active' : ''}`}
+                  onClick={() => setActiveRect('ref')}
+                >
+                  Reference object
+                </button>
+              </>
+            )}
+            <button
+              className="btn btn-small"
+              title="Guess the hanging area from the wall's colour"
+              onClick={() => {
+                setActiveRect('area')
+                void suggestWallRect().then((ok) => setSuggestFailed(!ok))
+              }}
+            >
+              Suggest area
+            </button>
+          </div>
+          {suggestFailed && (
+            <p className="muted small">
+              Couldn't pick out a clear wall area in this photo — drag the rectangle yourself.
+            </p>
           )}
           {url && (
             <RectOverlayEditor
