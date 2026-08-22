@@ -35,6 +35,8 @@ const frame: FrameSpec = {
   crop: { x: 0, y: 0, w: 1, h: 1 },
   opening: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
   openingShape: 'rect',
+  rotation: 0,
+  photoRotation: 0,
   detectedAspectPx: null,
   compositeBlobId: 'composite-1',
 }

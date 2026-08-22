@@ -5,6 +5,9 @@ Plan a gallery wall before you pick up a hammer.
 **→ [Open the app](https://recmit.github.io/wall-frames-ui/)** — nothing to install, no
 account, and your photos never leave your browser.
 
+Want to look around first? On the upload screen, **Load an example wall** fills the app
+with a furnished room and six frames you can rearrange straight away.
+
 1. **Wall** — upload a straight-on photo of your wall, drag a rectangle over the hanging
    area, and enter its real width. That single measurement calibrates everything.
 2. **Frames** — for each frame you own (or plan to buy), upload its product photo (the

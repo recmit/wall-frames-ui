@@ -3,7 +3,12 @@ import { useAppStore } from '../../state/store'
 import { getBlob } from '../../state/persist'
 import { detectFromBlob } from '../../extraction/detect'
 import type { FrameSpec, OpeningShape, Size } from '../../types'
-import { insetRect, rectPixelAspect, reshapeRectToAspect } from '../../utils/geometry'
+import {
+  cropTargetAspect,
+  insetRect,
+  rectPixelAspect,
+  reshapeRectToAspect,
+} from '../../utils/geometry'
 import { cmToUnit, formatSize, unitToCm } from '../../utils/units'
 import { ImageDrop } from '../common/ImageDrop'
 import { NumberField } from '../common/NumberField'
@@ -33,6 +38,8 @@ export function FrameEditor({ frame, onClose }: Props) {
   const setFrameDimensions = useAppStore((s) => s.setFrameDimensions)
   const snapFrameCrop = useAppStore((s) => s.snapFrameCrop)
   const setOpeningShape = useAppStore((s) => s.setOpeningShape)
+  const rotateFrame = useAppStore((s) => s.rotateFrame)
+  const rotateFramePhoto = useAppStore((s) => s.rotateFramePhoto)
   const recompositeFrame = useAppStore((s) => s.recompositeFrame)
   const [activeRect, setActiveRect] = useState<'crop' | 'opening'>('crop')
   const [busy, setBusy] = useState(false)
@@ -65,7 +72,7 @@ export function FrameEditor({ frame, onClose }: Props) {
       const d = await detectFromBlob(blob)
       const crop = reshapeRectToAspect(
         d.crop,
-        frame.outerCm.w / frame.outerCm.h,
+        cropTargetAspect(frame.outerCm, frame.rotation),
         frame.frameImageSize,
       )
       updateFrame(frame.id, {
@@ -76,8 +83,13 @@ export function FrameEditor({ frame, onClose }: Props) {
       await recompositeFrame(frame.id)
     })
 
-  const targetAspect = frame.outerCm.w / frame.outerCm.h
+  // Aspect the crop must have in the product image — flipped when the frame is
+  // hung a quarter turn round, since the photo itself is not rotated here.
+  const targetAspect = cropTargetAspect(frame.outerCm, frame.rotation)
   const mismatch = frame.detectedAspectPx ? Math.abs(targetAspect / frame.detectedAspectPx - 1) : 0
+  const isTurned = frame.rotation % 180 !== 0
+  // The typed size as it appears in the product photo (swapped when hung turned).
+  const shotCm = isTurned ? { w: frame.outerCm.h, h: frame.outerCm.w } : frame.outerCm
 
   const dimensionInput = (axis: keyof Size) => (
     <NumberField
@@ -108,10 +120,9 @@ export function FrameEditor({ frame, onClose }: Props) {
         {mismatch > MISMATCH_THRESHOLD && (
           <div className="banner-warn">
             The frame detected in this photo is about {Math.round(mismatch * 100)}% off the{' '}
-            {formatSize(frame.outerCm.w, frame.outerCm.h, unit)} shape you entered. If those
-            dimensions are right, make sure this is the straight-on product photo; otherwise,
-            correct the width/height. (The photo won't be distorted either way — the outline below
-            follows your dimensions.)
+            {formatSize(shotCm.w, shotCm.h, unit)} shape you entered. If those dimensions are right,
+            make sure this is the straight-on product photo; otherwise, correct the width/height.
+            (The photo won't be distorted either way — the outline below follows your dimensions.)
           </div>
         )}
 
@@ -140,6 +151,14 @@ export function FrameEditor({ frame, onClose }: Props) {
                   </button>
                   <button className="btn btn-small" onClick={redetect} disabled={busy}>
                     Re-detect
+                  </button>
+                  <button
+                    className="btn btn-small"
+                    title="Hang this frame a quarter turn round (swaps width and height)"
+                    onClick={() => withBusy(() => rotateFrame(frame.id))}
+                    disabled={busy}
+                  >
+                    ⟳ Rotate frame
                   </button>
                 </div>
                 <RectOverlayEditor
@@ -170,6 +189,7 @@ export function FrameEditor({ frame, onClose }: Props) {
                 <p className="muted small">
                   Blue = the frame's outer edge; it stays in the shape of your dimensions. Amber =
                   where your photo goes.
+                  {isTurned && ' This frame hangs turned, so the preview is rotated.'}
                 </p>
                 <ImageDrop
                   compact
@@ -217,6 +237,15 @@ export function FrameEditor({ frame, onClose }: Props) {
                 label={photoUrl ? 'Replace photo' : 'Upload the photo to frame'}
                 onFile={(f) => withBusy(() => setFramePhoto(frame.id, f))}
               />
+              {photoUrl && (
+                <button
+                  className="btn btn-small"
+                  onClick={() => withBusy(() => rotateFramePhoto(frame.id))}
+                  disabled={busy}
+                >
+                  ⟳ Rotate photo
+                </button>
+              )}
             </div>
 
             <div className="field">

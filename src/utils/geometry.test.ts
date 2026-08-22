@@ -3,10 +3,12 @@ import {
   centerRectsOverlap,
   clamp,
   clampFractionRect,
+  cropTargetAspect,
   insetRect,
   rectPixelAspect,
   referenceAccuracy,
   reshapeRectToAspect,
+  turnRotation,
   wallRealSizeCm,
 } from './geometry'
 import type { WallState } from '../types'
@@ -152,5 +154,28 @@ describe('geometry', () => {
       },
     })
     expect(coin!.scaleError).toBeGreaterThan(0.05)
+  })
+})
+
+describe('rotation helpers', () => {
+  it('cycles quarter turns and wraps at 360', () => {
+    expect(turnRotation(0)).toBe(90)
+    expect(turnRotation(270)).toBe(0)
+    expect(turnRotation(90, 2)).toBe(270)
+  })
+
+  it('flips the crop aspect on quarter turns only', () => {
+    const size = { w: 30, h: 40 }
+    expect(cropTargetAspect(size, 0)).toBeCloseTo(0.75)
+    expect(cropTargetAspect(size, 180)).toBeCloseTo(0.75)
+    expect(cropTargetAspect(size, 90)).toBeCloseTo(40 / 30)
+    expect(cropTargetAspect(size, 270)).toBeCloseTo(40 / 30)
+  })
+
+  it('leaves the crop invariant intact when a frame is rotated', () => {
+    // Rotating swaps outerCm AND the rotation, so the required crop aspect is unchanged.
+    const before = cropTargetAspect({ w: 30, h: 40 }, 0)
+    const after = cropTargetAspect({ w: 40, h: 30 }, 90)
+    expect(after).toBeCloseTo(before)
   })
 })

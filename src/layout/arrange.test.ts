@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arrange, mulberry32, type ArrangeItem } from './arrange'
+import { arrange, layoutProblems, mulberry32, type ArrangeItem } from './arrange'
 
 const WALL_W = 200
 const WALL_H = 150
@@ -187,5 +187,53 @@ describe('arrange', () => {
     const empty = arrange([], WALL_W, WALL_H, { seed: 2 })
     expect(empty.placements).toEqual({})
     expect(empty.fits).toBe(true)
+  })
+})
+
+describe('layoutProblems', () => {
+  it('reports nothing for a clean layout', () => {
+    const out = layoutProblems(
+      [
+        { id: 'a', w: 30, h: 40, x: 40, y: 50 },
+        { id: 'b', w: 30, h: 40, x: 90, y: 50 },
+      ],
+      WALL_W,
+      WALL_H,
+    )
+    expect(out).toEqual({ overlapping: 0, outside: 0 })
+  })
+
+  it('counts overlapping pairs but not merely close ones', () => {
+    // 30 cm wide frames 31 cm apart: a 1 cm gap — tighter than MIN_GAP, still fine.
+    const close = layoutProblems(
+      [
+        { id: 'a', w: 30, h: 40, x: 40, y: 50 },
+        { id: 'b', w: 30, h: 40, x: 71, y: 50 },
+      ],
+      WALL_W,
+      WALL_H,
+    )
+    expect(close.overlapping).toBe(0)
+    const overlapping = layoutProblems(
+      [
+        { id: 'a', w: 30, h: 40, x: 40, y: 50 },
+        { id: 'b', w: 30, h: 40, x: 55, y: 50 },
+      ],
+      WALL_W,
+      WALL_H,
+    )
+    expect(overlapping.overlapping).toBe(1)
+  })
+
+  it('counts frames hanging outside the area', () => {
+    const out = layoutProblems([{ id: 'a', w: 30, h: 40, x: 5, y: 50 }], WALL_W, WALL_H)
+    expect(out.outside).toBe(1)
+  })
+
+  it('agrees with the solver when it says a layout fits', () => {
+    const result = arrange(FRAMES, WALL_W, WALL_H, { seed: 3, minGap: MIN_GAP })
+    expect(result.fits).toBe(true)
+    const placed = FRAMES.map((f) => ({ ...f, ...result.placements[f.id] }))
+    expect(layoutProblems(placed, WALL_W, WALL_H)).toEqual({ overlapping: 0, outside: 0 })
   })
 })

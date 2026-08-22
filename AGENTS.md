@@ -33,7 +33,9 @@ src/
 ├── utils/geometry.ts         # rect math (clamp, overlap, inset, wall scale)
 ├── layout/arrange.ts         # seeded layouts: organic (force+compaction+alignment), rows, eyeline
 ├── extraction/detect.ts      # FrameDetector interface + white-bg heuristic (AI: see ROADMAP)
+├── extraction/detectWallArea.ts # suggests the hanging area: largest uniform wall-color rect
 ├── compositing/composeFrame.ts # canvas: crop region + photo cover-fit into shaped opening → Blob
+├── sample/                   # the "Load an example wall" project, drawn with canvas at runtime
 └── components/
     ├── common/               # ImageDrop (upload), RectOverlayEditor (drag/resize rects)
     ├── wall/WallStep.tsx     # step 1: wall photo, hanging-area rect, real width
@@ -55,11 +57,28 @@ src/
   display size. `FrameSpec.crop` and `.opening` are fractions of the ORIGINAL product image.
 - **`FrameSpec.crop` defines the frame's real-world extent**: `outerCm` maps to the crop
   region, not the raw uploaded image (product photos have background padding).
-- **The crop's pixel aspect always equals `outerCm.w / outerCm.h`** (the typed dimensions
-  are ground truth; the crop reshapes to follow via `reshapeRectToAspect`, and the rect
-  editor resizes it ratio-locked), so composites are never distorted on the wall. The raw
-  detected aspect is kept in `detectedAspectPx` purely to warn on >10% disagreement.
+- **The crop's pixel aspect always equals `cropTargetAspect(outerCm, rotation)`** (the typed
+  dimensions are ground truth; the crop reshapes to follow via `reshapeRectToAspect`, and the
+  rect editor resizes it ratio-locked), so composites are never distorted on the wall. The raw
+  detected aspect is kept in `detectedAspectPx` purely to warn on >10% disagreement. The one
+  exception: on an **untouched** frame (still the default 30×40) a successful detection sets
+  `outerCm` from the detected shape instead, so a landscape frame isn't squashed into the
+  placeholder's portrait box before the user has typed anything.
+- **Frames can hang turned.** `FrameSpec.rotation` is applied to the product image last, in
+  `composeFrame`; `crop`/`opening` stay in ORIGINAL image space and `outerCm` is the size AS
+  HUNG. `store.rotateFrame` swaps `outerCm` and turns `rotation` together, which is exactly
+  why the crop needs no reshaping — both sides of the invariant flip at once. `photoRotation`
+  turns the inner photo before its cover-fit into the opening.
 - **`Placement` is the frame's CENTER in cm** relative to the top-left of the wall rect.
+- **The overlap warning is derived, never remembered.** `ArrangeStep` asks
+  `layoutProblems()` about the placements currently on screen. `ArrangeResult.fits` is the
+  solver's report on its own attempt and goes stale the moment anything moves — it used to
+  be stored and shown, which produced a bogus warning after importing a project. Don't put
+  it back in the store.
+- **The example project ships as code, not assets.** `sample/sampleArt.ts` draws the wall,
+  frames and photos with canvas at load time; `sample/sampleProject.ts` holds the specs,
+  and `store.loadSampleProject` replaces the project with them. Nothing binary is committed,
+  and the sample deliberately covers every opening shape plus a turned frame.
 - **`arrange()` is pure and seeded** — same inputs ⇒ same layout. "New arrangement" just
   advances the seed. Three styles: `organic` (force layout with compaction + center-line
   alignment), `rows`, `eyeline`; `fixed` frames are honored only by organic (used when
@@ -80,6 +99,12 @@ src/
   (`public/`), and `vite.config.ts` takes `base` from `BASE_PATH` for hosts that serve from
   a subpath. Absolute URLs to public assets must go through `import.meta.env.BASE_URL`.
 - The wall photo is assumed to be shot straight-on (no perspective correction yet).
+- **The hanging area is only ever suggested, never imposed.** `detectWallArea` runs on the
+  first wall upload and behind "Suggest area"; it returns null on busy walls and the caller
+  falls back to `DEFAULT_WALL_RECT`. Replacing the photo keeps the user's own rect.
+- **In `RectOverlayEditor` the smallest rect is always on top**, active or not, so a nested
+  rect (opening, reference object) stays clickable when the outer one is selected. Don't
+  reorder by active state — that made inner rects unreachable.
 
 ## Verification
 
