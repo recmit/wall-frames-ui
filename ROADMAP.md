@@ -24,6 +24,17 @@ photos you care about, add frames separately, then try pairings and swap them ar
 
 ## Projects and walls (a level above the current single wall)
 
+Needs no backend — it is more state in the same store and the same IndexedDB, and
+`arrange()` is already pure and fast. What it does raise is storage durability: several
+walls with a shared library runs to tens of megabytes, and the app has never called
+`navigator.storage.persist()`, so a browser may evict the lot under pressure (Safari
+drops non-installed sites after about a week idle — the reason the onboarding note pushes
+"install as an app"). Request persistence before people keep several walls in there. If
+durability still bites, the next step is the File System Access API — a project folder on
+disk the app reads and writes — not a server, and emphatically not Electron, which would
+cost per-OS builds, signing and updates to buy back what the app already has for free:
+open a URL, nothing to install, works on a phone in front of the wall.
+
 Today the store holds exactly one `wall` and one flat `frames` list, so there is no way to
 plan two walls at once — a second wall means overwriting the first (or exporting a
 `.wallframes` file first and re-importing later). The intended shape, once the photo
@@ -57,6 +68,23 @@ retouched copy of the wall image used purely for display.
   the same settings UI.
 - Related: detecting existing hooks/obstacles feeds the no-go zones in
   [plans/aesthetic-layout-engine.md](plans/aesthetic-layout-engine.md).
+- **Try an on-device model first** (WebGPU / ONNX Runtime Web: segmentation plus a small
+  inpainting model). It is the only option that keeps both promises the app currently
+  makes — photos never leave the machine, and the whole thing is a static site. The cost
+  is model weights, so load them lazily behind the feature and feature-detect WebGPU
+  rather than bloating the initial bundle. Spike this before assuming a hosted API.
+- **If hosted: the user's key, straight from the browser to the provider.** Viable where
+  the provider allows browser origins (Anthropic does, via the explicit
+  `anthropic-dangerous-direct-browser-access` opt-in header); some services refuse
+  browser calls entirely, which simply rules them out as options here.
+- **No proxy of our own — decided, not open.** A proxy would see every user's wall photo
+  by construction, and any key routed through it. That trades away the privacy claim in
+  the README for convenience. The only thing a proxy buys is keyless "just click it" for
+  people without an API key, and that also drags in cost control, rate limiting and abuse
+  handling. Not worth it for this app.
+- Whichever route: the privacy line in the README stops being unconditionally true the
+  moment an image is sent anywhere. Any hosted path needs explicit per-action consent, not
+  a settings checkbox someone ticked once.
 
 ## AI-assisted frame extraction
 
